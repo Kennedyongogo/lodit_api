@@ -19,6 +19,11 @@ module.exports = (sequelize) => {
         type: DataTypes.STRING(255),
         allowNull: false,
       },
+      role: {
+        type: DataTypes.ENUM("admin", "customer", "driver"),
+        allowNull: false,
+        defaultValue: "customer",
+      },
       full_name: {
         type: DataTypes.STRING(120),
         allowNull: false,

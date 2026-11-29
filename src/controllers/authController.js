@@ -1,31 +1,49 @@
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
-const { User, Role } = require("../models");
+const { User, DriverProfile } = require("../models");
 const config = require("../config/config");
+
+function serializeUser(user, driverProfile = null) {
+  return {
+    id: user.id,
+    email: user.email,
+    full_name: user.full_name,
+    phone: user.phone,
+    role: user.role,
+    has_driver_profile: Boolean(driverProfile),
+    driver_onboarding_complete: Boolean(driverProfile && driverProfile.license_number),
+  };
+}
 
 exports.register = async (req, res, next) => {
   try {
     const { email, password, full_name, phone } = req.body;
-    if (!email || !password || !full_name) {
-      return res.status(400).json({ success: false, message: "email, password, full_name are required" });
+    if (!email || !password || !full_name || !phone) {
+      return res.status(400).json({
+        success: false,
+        message: "full_name, email, password and phone are required",
+      });
     }
-    const existing = await User.findOne({ where: { email } });
+
+    const existing = await User.findOne({ where: { email: String(email).trim().toLowerCase() } });
     if (existing) return res.status(409).json({ success: false, message: "Email already exists" });
 
     const password_hash = await bcrypt.hash(password, 10);
     const user = await User.create({
-      email,
+      email: String(email).trim().toLowerCase(),
       password_hash,
-      full_name,
-      phone: phone || null,
+      full_name: String(full_name).trim(),
+      phone: String(phone).trim(),
+      role: "customer",
       account_status: "active",
       is_active: true,
     });
 
-    const customerRole = await Role.findOne({ where: { code: "customer" } });
-    if (customerRole) await user.addRole(customerRole);
-
-    return res.status(201).json({ success: true, data: { id: user.id, email: user.email, full_name: user.full_name } });
+    return res.status(201).json({
+      success: true,
+      message: "Account created. You can log in and complete driver onboarding later if needed.",
+      data: serializeUser(user),
+    });
   } catch (error) {
     return next(error);
   }
@@ -34,14 +52,22 @@ exports.register = async (req, res, next) => {
 exports.login = async (req, res, next) => {
   try {
     const { email, password } = req.body;
+    if (!email || !password) {
+      return res.status(400).json({ success: false, message: "email and password are required" });
+    }
+
     const user = await User.findOne({
-      where: { email },
-      include: [{ model: Role, as: "roles", through: { attributes: [] } }],
+      where: { email: String(email).trim().toLowerCase() },
+      include: [{ model: DriverProfile, as: "driver_profile" }],
     });
     if (!user) return res.status(401).json({ success: false, message: "Invalid credentials" });
 
     const ok = await bcrypt.compare(password || "", user.password_hash);
     if (!ok) return res.status(401).json({ success: false, message: "Invalid credentials" });
+
+    if (!user.is_active || user.account_status === "suspended" || user.account_status === "closed") {
+      return res.status(401).json({ success: false, message: "Account is not active" });
+    }
 
     const token = jwt.sign({ id: user.id, type: "user" }, config.jwtSecret, { expiresIn: "7d" });
     await user.update({ last_login: new Date(), last_login_ip: req.ip });
@@ -49,12 +75,7 @@ exports.login = async (req, res, next) => {
     return res.json({
       success: true,
       token,
-      user: {
-        id: user.id,
-        email: user.email,
-        full_name: user.full_name,
-        roles: (user.roles || []).map((role) => role.code),
-      },
+      user: serializeUser(user, user.driver_profile),
     });
   } catch (error) {
     return next(error);

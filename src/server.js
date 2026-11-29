@@ -2,6 +2,7 @@ const http = require("http");
 const { app, appInitialized } = require("./app");
 const config = require("./config/config");
 const { testConnections } = require("./config/database");
+const { connectRedis, closeRedis } = require("./services/redisClient");
 
 const PORT = process.env.PORT || 4000;
 
@@ -9,6 +10,7 @@ async function createServer() {
   try {
     await testConnections();
     await appInitialized;
+    await connectRedis();
 
     const server = http.createServer(app);
     server.listen(PORT, () => {
@@ -20,8 +22,14 @@ async function createServer() {
       console.log(`API Base URL: http://localhost:${PORT}/api`);
     });
 
-    process.on("SIGTERM", () => server.close(() => process.exit(0)));
-    process.on("SIGINT", () => server.close(() => process.exit(0)));
+    process.on("SIGTERM", async () => {
+      await closeRedis().catch(() => {});
+      server.close(() => process.exit(0));
+    });
+    process.on("SIGINT", async () => {
+      await closeRedis().catch(() => {});
+      server.close(() => process.exit(0));
+    });
 
     return server;
   } catch (error) {

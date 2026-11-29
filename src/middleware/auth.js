@@ -1,13 +1,16 @@
 const jwt = require("jsonwebtoken");
-const { User, Role } = require("../models");
+const { User } = require("../models");
 const config = require("../config/config");
 
-async function loadUserWithRoles(userId) {
+const VALID_ROLES = ["admin", "customer", "driver"];
+
+async function loadUser(userId) {
   return User.findByPk(userId, {
     attributes: { exclude: ["password_hash"] },
-    include: [{ model: Role, as: "roles", through: { attributes: [] } }],
   });
 }
+
+exports.VALID_ROLES = VALID_ROLES;
 
 exports.authenticateUser = async (req, res, next) => {
   const authHeader = req.header("Authorization");
@@ -18,7 +21,7 @@ exports.authenticateUser = async (req, res, next) => {
     const decoded = jwt.verify(token, config.jwtSecret);
     if (decoded.type !== "user") return res.status(401).json({ success: false, message: "Invalid token type" });
 
-    const user = await loadUserWithRoles(decoded.id);
+    const user = await loadUser(decoded.id);
     if (!user || !user.is_active || user.account_status !== "active") {
       return res.status(401).json({ success: false, message: "Invalid or inactive account" });
     }
@@ -35,12 +38,13 @@ exports.authenticateUser = async (req, res, next) => {
 exports.authenticateToken = exports.authenticateUser;
 exports.authenticateAdmin = exports.authenticateUser;
 
-exports.authorizeRoles = (roleCodes = []) => {
+exports.authorizeRoles = (roles = []) => {
   return (req, res, next) => {
     if (!req.user) return res.status(403).json({ success: false, message: "Access denied" });
-    const userRoleCodes = (req.user.roles || []).map((role) => role.code);
-    const allowed = roleCodes.some((code) => userRoleCodes.includes(code));
-    if (!allowed) return res.status(403).json({ success: false, message: "Access denied" });
+    if (req.user.role === "admin") return next();
+    if (!roles.includes(req.user.role)) {
+      return res.status(403).json({ success: false, message: "Access denied" });
+    }
     return next();
   };
 };
@@ -55,7 +59,7 @@ exports.optionalAuth = async (req, _res, next) => {
   try {
     const decoded = jwt.verify(token, config.jwtSecret);
     if (decoded.type === "user") {
-      const user = await loadUserWithRoles(decoded.id);
+      const user = await loadUser(decoded.id);
       if (user && user.is_active) {
         req.userId = user.id;
         req.user = user;

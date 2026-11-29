@@ -1,9 +1,11 @@
 const express = require("express");
 const cors = require("cors");
+const compression = require("compression");
 const { initializeModels, setupAssociations } = require("./models");
 const { errorHandler } = require("./middleware/errorHandler");
 const authRoutes = require("./routes/authRoutes");
 const usersRoutes = require("./routes/usersRoutes");
+const driversRoutes = require("./routes/driversRoutes");
 const transportersRoutes = require("./routes/transportersRoutes");
 const vehiclesRoutes = require("./routes/vehiclesRoutes");
 const transportRequestsRoutes = require("./routes/transportRequestsRoutes");
@@ -16,6 +18,7 @@ const app = express();
 app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cors());
+app.use(compression());
 
 app.get("/api/health", (_req, res) => {
   res.json({ success: true, service: "lodit-api" });
@@ -23,6 +26,7 @@ app.get("/api/health", (_req, res) => {
 
 app.use("/api/auth", authRoutes);
 app.use("/api/users", usersRoutes);
+app.use("/api/drivers", driversRoutes);
 app.use("/api/transporters", transportersRoutes);
 app.use("/api/vehicles", vehiclesRoutes);
 app.use("/api/transport-requests", transportRequestsRoutes);

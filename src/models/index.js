@@ -1,8 +1,6 @@
 const { sequelize } = require("../config/database");
 
 const User = require("./user")(sequelize);
-const Role = require("./role")(sequelize);
-const UserRole = require("./userRole")(sequelize);
 const UserAddress = require("./userAddress")(sequelize);
 
 const Transporter = require("./transporter")(sequelize);
@@ -38,8 +36,6 @@ const AuditLog = require("./auditLog")(sequelize);
 const models = {
   sequelize,
   User,
-  Role,
-  UserRole,
   UserAddress,
   Transporter,
   TransporterMember,
@@ -70,15 +66,11 @@ const models = {
 };
 
 const setupAssociations = () => {
-  // Users, roles, and profile
-  User.belongsToMany(Role, { through: UserRole, foreignKey: "user_id", otherKey: "role_id", as: "roles" });
-  Role.belongsToMany(User, { through: UserRole, foreignKey: "role_id", otherKey: "user_id", as: "users" });
   User.hasMany(UserAddress, { foreignKey: "user_id", as: "addresses" });
   UserAddress.belongsTo(User, { foreignKey: "user_id", as: "user" });
   User.hasOne(DriverProfile, { foreignKey: "user_id", as: "driver_profile" });
   DriverProfile.belongsTo(User, { foreignKey: "user_id", as: "user" });
 
-  // Transporter and fleet
   User.hasMany(Transporter, { foreignKey: "owner_user_id", as: "owned_transporters" });
   Transporter.belongsTo(User, { foreignKey: "owner_user_id", as: "owner" });
   Transporter.hasMany(TransporterMember, { foreignKey: "transporter_id", as: "members" });
@@ -99,7 +91,6 @@ const setupAssociations = () => {
   Vehicle.hasOne(VehicleCostProfile, { foreignKey: "vehicle_id", as: "cost_profile" });
   VehicleCostProfile.belongsTo(Vehicle, { foreignKey: "vehicle_id", as: "vehicle" });
 
-  // Requests and cargo
   User.hasMany(TransportRequest, { foreignKey: "customer_id", as: "transport_requests" });
   TransportRequest.belongsTo(User, { foreignKey: "customer_id", as: "customer" });
   TransportRequest.hasMany(CargoItem, { foreignKey: "transport_request_id", as: "cargo_items" });
@@ -111,7 +102,6 @@ const setupAssociations = () => {
   TransportRequest.hasMany(Route, { foreignKey: "transport_request_id", as: "routes" });
   Route.belongsTo(TransportRequest, { foreignKey: "transport_request_id", as: "transport_request" });
 
-  // Pricing and quote
   VehicleType.hasMany(PricingRule, { foreignKey: "vehicle_type_id", as: "pricing_rules" });
   PricingRule.belongsTo(VehicleType, { foreignKey: "vehicle_type_id", as: "vehicle_type" });
   TransportRequest.hasMany(Quote, { foreignKey: "transport_request_id", as: "quotes" });
@@ -125,7 +115,6 @@ const setupAssociations = () => {
   FuelPrice.hasMany(Quote, { foreignKey: "fuel_price_id", as: "quotes" });
   Quote.belongsTo(FuelPrice, { foreignKey: "fuel_price_id", as: "fuel_price" });
 
-  // Booking and financials
   Quote.hasOne(Booking, { foreignKey: "quote_id", as: "booking" });
   Booking.belongsTo(Quote, { foreignKey: "quote_id", as: "quote" });
   Booking.belongsTo(User, { foreignKey: "customer_id", as: "customer" });
@@ -144,7 +133,6 @@ const setupAssociations = () => {
   LedgerEntry.belongsTo(User, { foreignKey: "user_id", as: "user" });
   LedgerEntry.belongsTo(Transporter, { foreignKey: "transporter_id", as: "transporter" });
 
-  // Delivery and tracking
   Booking.hasMany(Delivery, { foreignKey: "booking_id", as: "deliveries" });
   Delivery.belongsTo(Booking, { foreignKey: "booking_id", as: "booking" });
   Delivery.belongsTo(Transporter, { foreignKey: "transporter_id", as: "transporter" });
@@ -159,7 +147,6 @@ const setupAssociations = () => {
   Delivery.hasMany(TrackingEvent, { foreignKey: "delivery_id", as: "tracking_events" });
   TrackingEvent.belongsTo(Delivery, { foreignKey: "delivery_id", as: "delivery" });
 
-  // Reviews and ops
   Booking.hasMany(Review, { foreignKey: "booking_id", as: "reviews" });
   Review.belongsTo(Booking, { foreignKey: "booking_id", as: "booking" });
   Review.belongsTo(User, { foreignKey: "reviewer_user_id", as: "reviewer" });
@@ -174,9 +161,7 @@ const setupAssociations = () => {
 
 const initializeModels = async () => {
   const orderedModels = [
-    Role,
     User,
-    UserRole,
     UserAddress,
     Transporter,
     TransporterMember,
@@ -207,7 +192,6 @@ const initializeModels = async () => {
   ];
 
   for (const model of orderedModels) {
-    // Use migrations in production; this sync keeps local bootstrap simple.
     await model.sync({ alter: false });
   }
 };
@@ -217,4 +201,3 @@ module.exports = {
   setupAssociations,
   initializeModels,
 };
-

@@ -1,10 +1,11 @@
 const express = require("express");
 const { authenticateUser, authorizeRoles } = require("../middleware/auth");
-const { listUsers, getMe, assignRoles } = require("../controllers/usersController");
+const { listUsers, getMe, updateUserRole } = require("../controllers/usersController");
+const { cacheGet } = require("../middleware/cache");
 
 const router = express.Router();
-router.get("/me", authenticateUser, getMe);
-router.get("/", authenticateUser, authorizeRoles(["admin"]), listUsers);
-router.patch("/:id/roles", authenticateUser, authorizeRoles(["admin"]), assignRoles);
+router.get("/me", authenticateUser, cacheGet(30), getMe);
+router.get("/", authenticateUser, authorizeRoles(["admin"]), cacheGet(30), listUsers);
+router.patch("/:id/role", authenticateUser, authorizeRoles(["admin"]), updateUserRole);
 
 module.exports = router;
