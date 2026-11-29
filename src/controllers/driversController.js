@@ -5,6 +5,7 @@ const {
   TransporterMember,
   Vehicle,
   VehicleType,
+  VehicleCostProfile,
   sequelize,
 } = require("../models");
 
@@ -20,7 +21,16 @@ async function loadDriverBundle(userId) {
       {
         model: Transporter,
         as: "owned_transporters",
-        include: [{ model: Vehicle, as: "vehicles", include: [{ model: VehicleType, as: "vehicle_type" }] }],
+        include: [
+          {
+            model: Vehicle,
+            as: "vehicles",
+            include: [
+              { model: VehicleType, as: "vehicle_type" },
+              { model: VehicleCostProfile, as: "cost_profile" },
+            ],
+          },
+        ],
       },
     ],
   });

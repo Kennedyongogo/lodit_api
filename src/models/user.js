@@ -97,6 +97,18 @@ module.exports = (sequelize) => {
         type: DataTypes.DATE,
         allowNull: true,
       },
+      last_latitude: {
+        type: DataTypes.DECIMAL(10, 7),
+        allowNull: true,
+      },
+      last_longitude: {
+        type: DataTypes.DECIMAL(10, 7),
+        allowNull: true,
+      },
+      last_location_at: {
+        type: DataTypes.DATE,
+        allowNull: true,
+      },
       deleted_at: {
         type: DataTypes.DATE,
         allowNull: true,

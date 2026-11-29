@@ -1,0 +1,131 @@
+const { Op } = require("sequelize");
+const { User, Vehicle, DriverProfile, Transporter } = require("../models");
+
+async function syncDriverVehicleLocations(userId, latitude, longitude) {
+  const owned = await Transporter.findAll({
+    where: { owner_user_id: userId, is_active: true },
+    attributes: ["id"],
+  });
+  const profile = await DriverProfile.findOne({ where: { user_id: userId } });
+  const transporterIds = new Set(owned.map((row) => row.id));
+  if (profile?.transporter_id) transporterIds.add(profile.transporter_id);
+
+  if (!transporterIds.size) return;
+
+  await Vehicle.update(
+    {
+      current_latitude: latitude,
+      current_longitude: longitude,
+    },
+    {
+      where: {
+        transporter_id: { [Op.in]: [...transporterIds] },
+        is_active: true,
+      },
+    }
+  );
+}
+
+exports.updateMyLocation = async (req, res, next) => {
+  try {
+    const latitude = Number(req.body.latitude);
+    const longitude = Number(req.body.longitude);
+    const accuracy_m = req.body.accuracy_m != null ? Number(req.body.accuracy_m) : null;
+    const heading = req.body.heading != null ? Number(req.body.heading) : null;
+    const speed_mps = req.body.speed_mps != null ? Number(req.body.speed_mps) : null;
+
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+      return res.status(400).json({ success: false, message: "latitude and longitude are required" });
+    }
+    if (latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
+      return res.status(400).json({ success: false, message: "Invalid coordinates" });
+    }
+
+    const user = await User.findByPk(req.userId);
+    if (!user) return res.status(404).json({ success: false, message: "User not found" });
+
+    await user.update({
+      last_latitude: latitude,
+      last_longitude: longitude,
+      last_location_at: new Date(),
+      last_seen_at: new Date(),
+    });
+
+    if (user.role === "driver") {
+      await syncDriverVehicleLocations(user.id, latitude, longitude);
+    }
+
+    return res.json({
+      success: true,
+      data: {
+        id: user.id,
+        role: user.role,
+        latitude,
+        longitude,
+        accuracy_m: Number.isFinite(accuracy_m) ? accuracy_m : null,
+        heading: Number.isFinite(heading) ? heading : null,
+        speed_mps: Number.isFinite(speed_mps) ? speed_mps : null,
+        last_location_at: user.last_location_at,
+      },
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+exports.getMapPresence = async (req, res, next) => {
+  try {
+    const maxAgeMinutes = Number(req.query.max_age_minutes || 30);
+    const since = new Date(Date.now() - maxAgeMinutes * 60 * 1000);
+
+    const drivers = await User.findAll({
+      where: {
+        role: "driver",
+        is_active: true,
+        account_status: "active",
+        last_latitude: { [Op.ne]: null },
+        last_longitude: { [Op.ne]: null },
+        last_location_at: { [Op.gte]: since },
+      },
+      attributes: ["id", "full_name", "phone", "role", "last_latitude", "last_longitude", "last_location_at"],
+      order: [["last_location_at", "DESC"]],
+      limit: 500,
+    });
+
+    const me = await User.findByPk(req.userId, {
+      attributes: ["id", "full_name", "phone", "role", "last_latitude", "last_longitude", "last_location_at"],
+    });
+
+    return res.json({
+      success: true,
+      data: {
+        me: me
+          ? {
+              id: me.id,
+              full_name: me.full_name,
+              role: me.role,
+              latitude: me.last_latitude ? Number(me.last_latitude) : null,
+              longitude: me.last_longitude ? Number(me.last_longitude) : null,
+              last_location_at: me.last_location_at,
+            }
+          : null,
+        drivers: drivers.map((driver) => ({
+          id: driver.id,
+          full_name: driver.full_name,
+          phone: driver.phone,
+          role: driver.role,
+          latitude: Number(driver.last_latitude),
+          longitude: Number(driver.last_longitude),
+          last_location_at: driver.last_location_at,
+        })),
+        focus: {
+          country: "Kenya",
+          center: { latitude: 0.0236, longitude: 37.9062 },
+          zoom: 6,
+        },
+      },
+    });
+  } catch (error) {
+    return next(error);
+  }
+};

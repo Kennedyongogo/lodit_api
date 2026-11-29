@@ -191,8 +191,16 @@ const initializeModels = async () => {
     AuditLog,
   ];
 
+  const shouldSync = String(process.env.DB_SYNC || "").toLowerCase() === "true";
+  const shouldAlter = String(process.env.DB_SYNC_ALTER || "").toLowerCase() === "true";
+
+  if (!shouldSync) {
+    console.log("DB sync skipped (DB_SYNC=false)");
+    return;
+  }
+
   for (const model of orderedModels) {
-    await model.sync({ alter: false });
+    await model.sync({ alter: shouldAlter });
   }
 };
 

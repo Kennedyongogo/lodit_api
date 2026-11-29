@@ -17,13 +17,15 @@ function serializeUser(user, driverProfile = null) {
 
 exports.register = async (req, res, next) => {
   try {
-    const { email, password, full_name, phone } = req.body;
+    const { email, password, full_name, phone, role: requestedRole } = req.body;
     if (!email || !password || !full_name || !phone) {
       return res.status(400).json({
         success: false,
         message: "full_name, email, password and phone are required",
       });
     }
+
+    const role = requestedRole === "driver" ? "driver" : "customer";
 
     const existing = await User.findOne({ where: { email: String(email).trim().toLowerCase() } });
     if (existing) return res.status(409).json({ success: false, message: "Email already exists" });
@@ -34,14 +36,17 @@ exports.register = async (req, res, next) => {
       password_hash,
       full_name: String(full_name).trim(),
       phone: String(phone).trim(),
-      role: "customer",
+      role,
       account_status: "active",
       is_active: true,
     });
 
     return res.status(201).json({
       success: true,
-      message: "Account created. You can log in and complete driver onboarding later if needed.",
+      message:
+        role === "driver"
+          ? "Driver account created. Sign in to complete your profile and vehicle setup."
+          : "Customer account created. You can log in now.",
       data: serializeUser(user),
     });
   } catch (error) {

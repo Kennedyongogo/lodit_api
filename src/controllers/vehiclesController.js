@@ -3,10 +3,19 @@ const {
   VehicleType,
   VehicleDocument,
   VehicleAvailability,
+  VehicleCostProfile,
   Transporter,
   DriverProfile,
   TransporterMember,
 } = require("../models");
+
+const DEFAULT_VEHICLE_TYPES = [
+  { code: "pickup", name: "Pickup", min_payload_kg: 500, max_payload_kg: 1500 },
+  { code: "van", name: "Van", min_payload_kg: 800, max_payload_kg: 2500 },
+  { code: "light_truck", name: "Light truck", min_payload_kg: 2000, max_payload_kg: 5000 },
+  { code: "lorry", name: "Lorry", min_payload_kg: 5000, max_payload_kg: 15000 },
+  { code: "trailer", name: "Trailer / semi", min_payload_kg: 15000, max_payload_kg: 40000 },
+];
 
 async function resolveTransporterIdForUser(userId, requestedTransporterId) {
   if (requestedTransporterId) {
@@ -29,6 +38,66 @@ async function resolveTransporterIdForUser(userId, requestedTransporterId) {
   const membership = await TransporterMember.findOne({ where: { user_id: userId, is_active: true } });
   return membership ? membership.transporter_id : null;
 }
+
+exports.listVehicleTypes = async (_req, res, next) => {
+  try {
+    let rows = await VehicleType.findAll({
+      where: { is_active: true },
+      order: [["name", "ASC"]],
+    });
+
+    if (!rows.length) {
+      await VehicleType.bulkCreate(
+        DEFAULT_VEHICLE_TYPES.map((row) => ({ ...row, is_active: true })),
+        { ignoreDuplicates: true }
+      );
+      rows = await VehicleType.findAll({
+        where: { is_active: true },
+        order: [["name", "ASC"]],
+      });
+    }
+
+    return res.json({ success: true, data: rows });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+exports.upsertVehicleCostProfile = async (req, res, next) => {
+  try {
+    const vehicle = await Vehicle.findByPk(req.params.id);
+    if (!vehicle) return res.status(404).json({ success: false, message: "Vehicle not found" });
+
+    const allowedTransporterId = await resolveTransporterIdForUser(req.userId, vehicle.transporter_id);
+    const isAdmin = req.user?.role === "admin";
+    if (!isAdmin && !allowedTransporterId) {
+      return res.status(403).json({ success: false, message: "Access denied" });
+    }
+
+    const payload = {
+      fuel_consumption_km_per_liter: req.body.fuel_consumption_km_per_liter ?? null,
+      driver_cost_per_trip: req.body.driver_cost_per_trip ?? null,
+      maintenance_cost_per_km: req.body.maintenance_cost_per_km ?? null,
+      tyre_cost_per_km: req.body.tyre_cost_per_km ?? null,
+      depreciation_cost_per_km: req.body.depreciation_cost_per_km ?? null,
+      target_margin_pct: req.body.target_margin_pct ?? null,
+      min_trip_charge: req.body.min_trip_charge ?? null,
+    };
+
+    const existing = await VehicleCostProfile.findOne({ where: { vehicle_id: vehicle.id } });
+    let profile;
+    if (existing) {
+      await existing.update(payload);
+      profile = existing;
+    } else {
+      profile = await VehicleCostProfile.create({ vehicle_id: vehicle.id, ...payload });
+    }
+
+    return res.json({ success: true, data: profile });
+  } catch (error) {
+    return next(error);
+  }
+};
 
 exports.createVehicle = async (req, res, next) => {
   try {
