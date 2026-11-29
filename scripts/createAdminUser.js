@@ -1,16 +1,16 @@
 require("dotenv").config();
 const bcrypt = require("bcryptjs");
-const { initializeModels, User, sequelize } = require("../src/models");
+const { initializeModels, setupAssociations, User, Role, sequelize } = require("../src/models");
 
 const ADMIN = {
   full_name: "Beth Ouma",
   email: "oumabeth@gmail.com",
-  role: "admin",
   phone: "0798757460",
   is_public: false,
 };
 
 async function main() {
+  setupAssociations();
   await initializeModels();
 
   const email = ADMIN.email.trim().toLowerCase();
@@ -29,13 +29,21 @@ async function main() {
     ...ADMIN,
     email,
     password_hash,
+    account_status: "active",
+    is_active: true,
   });
+
+  const [adminRole] = await Role.findOrCreate({
+    where: { code: "admin" },
+    defaults: { name: "Admin", is_system: true, is_active: true },
+  });
+  await user.addRole(adminRole);
 
   console.log("Admin user created successfully.");
   console.log(`  id: ${user.id}`);
   console.log(`  name: ${user.full_name}`);
   console.log(`  email: ${user.email}`);
-  console.log(`  role: ${user.role}`);
+  console.log("  role: admin");
   console.log(`  phone: ${user.phone}`);
   console.log(`  temporary password: ${password}`);
 

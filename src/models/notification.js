@@ -1,48 +1,27 @@
 const { DataTypes } = require("sequelize");
 
-/** In-app notification shown in the student portal bell and the mobile app inbox. */
 module.exports = (sequelize) => {
   const Notification = sequelize.define(
     "Notification",
     {
-      id: {
-        type: DataTypes.UUID,
-        primaryKey: true,
-        defaultValue: DataTypes.UUIDV4,
-      },
-      user_id: {
-        type: DataTypes.UUID,
+      id: { type: DataTypes.UUID, primaryKey: true, defaultValue: DataTypes.UUIDV4 },
+      user_id: { type: DataTypes.UUID, allowNull: false },
+      channel: {
+        type: DataTypes.ENUM("in_app", "sms", "email", "push"),
         allowNull: false,
+        defaultValue: "in_app",
       },
-      type: {
-        type: DataTypes.STRING(40),
-        allowNull: false,
-      },
-      title: {
-        type: DataTypes.STRING(150),
-        allowNull: false,
-      },
-      body: {
-        type: DataTypes.TEXT,
-        allowNull: true,
-      },
-      data: {
-        type: DataTypes.JSONB,
-        allowNull: true,
-      },
-      read_at: {
-        type: DataTypes.DATE,
-        allowNull: true,
-      },
+      type: { type: DataTypes.STRING(60), allowNull: false },
+      title: { type: DataTypes.STRING(120), allowNull: true },
+      body: { type: DataTypes.TEXT, allowNull: false },
+      metadata_json: { type: DataTypes.JSONB, allowNull: true },
+      sent_at: { type: DataTypes.DATE, allowNull: true },
+      read_at: { type: DataTypes.DATE, allowNull: true },
     },
     {
       tableName: "notifications",
       timestamps: true,
       underscored: true,
-      indexes: [
-        { fields: ["user_id", "created_at"], name: "notifications_user_created_idx" },
-        { fields: ["user_id", "read_at"], name: "notifications_user_read_idx" },
-      ],
     }
   );
 

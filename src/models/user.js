@@ -19,85 +19,81 @@ module.exports = (sequelize) => {
         type: DataTypes.STRING(255),
         allowNull: false,
       },
-      role: {
-        type: DataTypes.ENUM(
-          "admin",
-          "student",
-          "catering",
-          "principal",
-          "deputy_principal",
-          "hod",
-          "academic_registrar",
-          "examinations",
-          "library",
-          "lecturer",
-          "secretary",
-          "dean",
-          "finance"
-        ),
-        allowNull: false,
-      },
       full_name: {
-        type: DataTypes.STRING(100),
+        type: DataTypes.STRING(120),
         allowNull: false,
       },
       phone: {
         type: DataTypes.STRING(20),
         allowNull: true,
       },
-      position: {
-        type: DataTypes.STRING(120),
+      whatsapp_phone: {
+        type: DataTypes.STRING(20),
         allowNull: true,
       },
-      admission_number: {
+      auth_provider: {
+        type: DataTypes.STRING(30),
+        allowNull: false,
+        defaultValue: "local",
+        validate: {
+          isIn: [["local", "google", "apple"]],
+        },
+      },
+      profile_image_url: {
+        type: DataTypes.STRING(255),
+        allowNull: true,
+      },
+      national_id_number: {
         type: DataTypes.STRING(50),
         allowNull: true,
         unique: true,
       },
-      programme_id: {
-        type: DataTypes.UUID,
-        allowNull: true,
-        comment: "Programme the student is enrolled in",
-      },
-      department_id: {
-        type: DataTypes.UUID,
-        allowNull: true,
-        comment: "Department for staff/admin users",
-      },
-      year_of_study: {
-        type: DataTypes.INTEGER,
-        allowNull: true,
-        comment: "Student year of study (e.g. 1, 2, 3)",
-      },
-      semester: {
-        type: DataTypes.INTEGER,
-        allowNull: true,
-        comment: "Current semester (1 or 2)",
-      },
-      gender: {
+      kra_pin: {
         type: DataTypes.STRING(20),
         allowNull: true,
-        validate: {
-          isIn: [["male", "female"]],
-        },
       },
-      boarding_status: {
-        type: DataTypes.STRING(20),
+      timezone: {
+        type: DataTypes.STRING(50),
+        allowNull: false,
+        defaultValue: "Africa/Nairobi",
+      },
+      preferred_language: {
+        type: DataTypes.STRING(10),
+        allowNull: false,
+        defaultValue: "en",
+      },
+      country_code: {
+        type: DataTypes.STRING(3),
+        allowNull: false,
+        defaultValue: "KE",
+      },
+      email_verified_at: {
+        type: DataTypes.DATE,
         allowNull: true,
-        validate: {
-          isIn: [["boarder", "non_boarder"]],
-        },
       },
-      /** Academic standing for students (separate from account is_active login flag). */
-      student_status: {
-        type: DataTypes.STRING(30),
+      phone_verified_at: {
+        type: DataTypes.DATE,
         allowNull: true,
-        validate: {
-          isIn: [["active", "suspended", "awaiting_semester"]],
-        },
       },
-      profile_image: {
-        type: DataTypes.STRING(255),
+      account_status: {
+        type: DataTypes.ENUM("pending_verification", "active", "suspended", "closed"),
+        allowNull: false,
+        defaultValue: "pending_verification",
+      },
+      last_login: {
+        type: DataTypes.DATE,
+        allowNull: true,
+      },
+      last_login_ip: {
+        type: DataTypes.STRING(64),
+        allowNull: true,
+      },
+      last_seen_at: {
+        type: DataTypes.DATE,
+        allowNull: true,
+      },
+      deleted_at: {
+        type: DataTypes.DATE,
         allowNull: true,
       },
       is_active: {
@@ -108,15 +104,13 @@ module.exports = (sequelize) => {
         type: DataTypes.BOOLEAN,
         defaultValue: false,
       },
-      last_login: {
-        type: DataTypes.DATE,
-        allowNull: true,
-      },
     },
     {
       tableName: "users",
       timestamps: true,
       underscored: true,
+      paranoid: true,
+      deletedAt: "deleted_at",
     }
   );
 

@@ -1,15 +1,15 @@
 {
-  "name": "mk_api",
+  "name": "lodit-api",
   "version": "1.0.0",
-  "description": "kennedy ongongo - ongongokennedy89@gmail.com",
+  "description": "LODIT Logistics API",
   "main": "src/server.js",
   "scripts": {
     "start": "nodemon src/server.js",
-    "start:cluster": "node src/cluster.js",
-    "backfill:placement-register": "node scripts/backfillPlacementRegister.js",
-    "seed:departments": "node scripts/seedDepartments.js",
-    "seed:announcements": "node scripts/seedAnnouncements.js",
-    "seed:staff-units": "node scripts/seedStaffUnits.js",
+    "start:prod": "node src/server.js",
+    "seed:roles": "node scripts/seedLoditRoles.js",
+    "seed:admin": "node scripts/createAdminUser.js",
+    "fuel:sync": "node scripts/syncFuelPrices.js",
+    "python:estimate:test": "node scripts/testCargoEstimator.js",
     "test": "echo \"No tests specified\" && exit 0"
   },
   "author": "kennedy ongongo",
