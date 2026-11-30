@@ -6,9 +6,6 @@
   "scripts": {
     "start": "nodemon src/server.js",
     "start:prod": "node src/server.js",
-    "seed:admin": "node scripts/createAdminUser.js",
-    "fuel:sync": "node scripts/syncFuelPrices.js",
-    "python:estimate:test": "node scripts/testCargoEstimator.js",
     "test": "echo \"No tests specified\" && exit 0"
   },
   "author": "kennedy ongongo",
