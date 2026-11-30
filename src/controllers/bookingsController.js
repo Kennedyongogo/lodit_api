@@ -1,4 +1,5 @@
 const { Booking, Quote, Payment, Delivery, TrackingEvent } = require("../models");
+const { assertDriverVerified } = require("../services/driverVerification");
 
 function createBookingNumber() {
   return `LB-${Date.now()}`;
@@ -42,11 +43,23 @@ exports.listBookings = async (_req, res, next) => {
 
 exports.updateBookingStatus = async (req, res, next) => {
   try {
+    if (req.user?.role === "driver") {
+      await assertDriverVerified(req.userId);
+    }
+
     const row = await Booking.findByPk(req.params.id);
     if (!row) return res.status(404).json({ success: false, message: "Booking not found" });
     await row.update({ status: req.body.status });
     res.json({ success: true, data: row });
   } catch (error) {
+    if (error.status) {
+      return res.status(error.status).json({
+        success: false,
+        message: error.message,
+        code: error.code,
+        verification_status: error.verification_status,
+      });
+    }
     next(error);
   }
 };

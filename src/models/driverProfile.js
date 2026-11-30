@@ -19,6 +19,10 @@ module.exports = (sequelize) => {
         allowNull: false,
         defaultValue: "pending",
       },
+      verification_notes: {
+        type: DataTypes.TEXT,
+        allowNull: true,
+      },
       is_active: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
     },
     {

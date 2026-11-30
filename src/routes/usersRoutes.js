@@ -1,11 +1,35 @@
 const express = require("express");
 const { authenticateUser, authorizeRoles } = require("../middleware/auth");
-const { listUsers, getMe, updateUserRole } = require("../controllers/usersController");
+const {
+  listUsers,
+  createUser,
+  getMe,
+  getUserById,
+  updateUserRole,
+  toggleUserStatus,
+  updateAccountStatus,
+  deleteUser,
+  uploadMyProfileImage,
+  deleteMyProfileImage,
+} = require("../controllers/usersController");
 const { cacheGet } = require("../middleware/cache");
+const { uploadProfileImage } = require("../middleware/upload");
 
 const router = express.Router();
 router.get("/me", authenticateUser, cacheGet(30), getMe);
+router.post(
+  "/me/avatar",
+  authenticateUser,
+  uploadProfileImage.single("avatar"),
+  uploadMyProfileImage
+);
+router.delete("/me/avatar", authenticateUser, deleteMyProfileImage);
 router.get("/", authenticateUser, authorizeRoles(["admin"]), cacheGet(30), listUsers);
+router.post("/", authenticateUser, authorizeRoles(["admin"]), createUser);
+router.get("/:id", authenticateUser, authorizeRoles(["admin"]), getUserById);
 router.patch("/:id/role", authenticateUser, authorizeRoles(["admin"]), updateUserRole);
+router.patch("/:id/account-status", authenticateUser, authorizeRoles(["admin"]), updateAccountStatus);
+router.put("/:id/toggle-status", authenticateUser, authorizeRoles(["admin"]), toggleUserStatus);
+router.delete("/:id", authenticateUser, authorizeRoles(["admin"]), deleteUser);
 
 module.exports = router;

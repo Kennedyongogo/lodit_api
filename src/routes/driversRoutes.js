@@ -1,10 +1,13 @@
 const express = require("express");
-const { authenticateUser } = require("../middleware/auth");
+const { authenticateUser, authorizeRoles } = require("../middleware/auth");
 const { cacheGet } = require("../middleware/cache");
 const {
   onboardDriver,
   getMyDriverProfile,
   updateMyDriverProfile,
+  listDrivers,
+  getDriverById,
+  updateDriverVerification,
 } = require("../controllers/driversController");
 
 const router = express.Router();
@@ -12,5 +15,14 @@ const router = express.Router();
 router.post("/onboard", authenticateUser, onboardDriver);
 router.get("/me", authenticateUser, cacheGet(20), getMyDriverProfile);
 router.patch("/me", authenticateUser, updateMyDriverProfile);
+
+router.get("/", authenticateUser, authorizeRoles(["admin"]), listDrivers);
+router.get("/:id", authenticateUser, authorizeRoles(["admin"]), getDriverById);
+router.patch(
+  "/:id/verification",
+  authenticateUser,
+  authorizeRoles(["admin"]),
+  updateDriverVerification
+);
 
 module.exports = router;

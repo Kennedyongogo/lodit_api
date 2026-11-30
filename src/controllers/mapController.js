@@ -88,6 +88,15 @@ exports.getMapPresence = async (req, res, next) => {
         last_location_at: { [Op.gte]: since },
       },
       attributes: ["id", "full_name", "phone", "role", "last_latitude", "last_longitude", "last_location_at"],
+      include: [
+        {
+          model: DriverProfile,
+          as: "driver_profile",
+          required: true,
+          attributes: ["id", "verification_status"],
+          where: { verification_status: "verified", is_active: true },
+        },
+      ],
       order: [["last_location_at", "DESC"]],
       limit: 500,
     });

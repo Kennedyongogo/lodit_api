@@ -4,14 +4,18 @@ const { User, DriverProfile } = require("../models");
 const config = require("../config/config");
 
 function serializeUser(user, driverProfile = null) {
+  const verificationStatus = driverProfile?.verification_status || null;
   return {
     id: user.id,
     email: user.email,
     full_name: user.full_name,
     phone: user.phone,
     role: user.role,
+    profile_image_url: user.profile_image_url || null,
     has_driver_profile: Boolean(driverProfile),
     driver_onboarding_complete: Boolean(driverProfile && driverProfile.license_number),
+    verification_status: verificationStatus,
+    driver_verified: verificationStatus === "verified",
   };
 }
 

@@ -1,3 +1,5 @@
+const fs = require("fs");
+const path = require("path");
 const {
   Vehicle,
   VehicleType,
@@ -8,6 +10,9 @@ const {
   DriverProfile,
   TransporterMember,
 } = require("../models");
+const { publicUploadPath, uploadsRoot } = require("../middleware/upload");
+
+const DOCUMENT_TYPES = ["insurance", "inspection", "logbook", "road_license", "other"];
 
 const DEFAULT_VEHICLE_TYPES = [
   { code: "pickup", name: "Pickup", min_payload_kg: 500, max_payload_kg: 1500 },
@@ -158,6 +163,62 @@ exports.createVehicle = async (req, res, next) => {
   }
 };
 
+exports.updateVehicle = async (req, res, next) => {
+  try {
+    const vehicle = await Vehicle.findByPk(req.params.id);
+    if (!vehicle) {
+      return res.status(404).json({ success: false, message: "Vehicle not found" });
+    }
+
+    const allowedTransporterId = await resolveTransporterIdForUser(
+      req.userId,
+      vehicle.transporter_id
+    );
+    const isAdmin = req.user?.role === "admin";
+    if (!isAdmin && !allowedTransporterId) {
+      return res.status(403).json({ success: false, message: "Access denied" });
+    }
+
+    const updates = {};
+    const fields = [
+      "vehicle_type_id",
+      "registration_number",
+      "make",
+      "model",
+      "year",
+      "color",
+      "fuel_type",
+      "payload_kg",
+      "cargo_volume_m3",
+      "fuel_consumption_km_per_liter",
+    ];
+
+    for (const key of fields) {
+      if (req.body[key] !== undefined) updates[key] = req.body[key];
+    }
+
+    if (updates.registration_number != null) {
+      updates.registration_number = String(updates.registration_number).trim().toUpperCase();
+    }
+
+    if (updates.vehicle_type_id) {
+      const vehicleType = await VehicleType.findByPk(updates.vehicle_type_id);
+      if (!vehicleType) {
+        return res.status(400).json({ success: false, message: "Invalid vehicle_type_id" });
+      }
+    }
+
+    if (!Object.keys(updates).length) {
+      return res.status(400).json({ success: false, message: "No vehicle fields to update" });
+    }
+
+    await vehicle.update(updates);
+    return res.json({ success: true, data: vehicle });
+  } catch (error) {
+    return next(error);
+  }
+};
+
 exports.listVehicles = async (req, res, next) => {
   try {
     const where = {};
@@ -183,18 +244,103 @@ exports.listVehicles = async (req, res, next) => {
   }
 };
 
+function removeLocalUpload(fileUrl) {
+  if (!fileUrl || typeof fileUrl !== "string") return;
+  if (!fileUrl.startsWith("/uploads/")) return;
+  const absolute = path.join(uploadsRoot, fileUrl.replace(/^\/uploads\//, ""));
+  if (fs.existsSync(absolute)) {
+    try {
+      fs.unlinkSync(absolute);
+    } catch (_err) {
+      // ignore cleanup failures
+    }
+  }
+}
+
+exports.uploadVehicleImage = async (req, res, next) => {
+  try {
+    const vehicle = await Vehicle.findByPk(req.params.id);
+    if (!vehicle) return res.status(404).json({ success: false, message: "Vehicle not found" });
+
+    const allowedTransporterId = await resolveTransporterIdForUser(req.userId, vehicle.transporter_id);
+    const isAdmin = req.user?.role === "admin";
+    if (!isAdmin && !allowedTransporterId) {
+      return res.status(403).json({ success: false, message: "Access denied" });
+    }
+
+    if (!req.file) {
+      return res.status(400).json({ success: false, message: "Vehicle image file is required" });
+    }
+
+    const previous = vehicle.image_url;
+    const imageUrl = publicUploadPath(req.file.path);
+    await vehicle.update({ image_url: imageUrl });
+    if (previous && previous !== imageUrl) removeLocalUpload(previous);
+    return res.json({ success: true, data: vehicle });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+exports.deleteVehicleImage = async (req, res, next) => {
+  try {
+    const vehicle = await Vehicle.findByPk(req.params.id);
+    if (!vehicle) return res.status(404).json({ success: false, message: "Vehicle not found" });
+
+    const allowedTransporterId = await resolveTransporterIdForUser(req.userId, vehicle.transporter_id);
+    const isAdmin = req.user?.role === "admin";
+    if (!isAdmin && !allowedTransporterId) {
+      return res.status(403).json({ success: false, message: "Access denied" });
+    }
+
+    const previous = vehicle.image_url;
+    await vehicle.update({ image_url: null });
+    removeLocalUpload(previous);
+    return res.json({ success: true, data: vehicle });
+  } catch (error) {
+    return next(error);
+  }
+};
+
 exports.addVehicleDocument = async (req, res, next) => {
   try {
     const vehicle = await Vehicle.findByPk(req.params.id);
     if (!vehicle) return res.status(404).json({ success: false, message: "Vehicle not found" });
 
     const allowedTransporterId = await resolveTransporterIdForUser(req.userId, vehicle.transporter_id);
-    const isAdmin = req.user.role === "admin";
+    const isAdmin = req.user?.role === "admin";
     if (!isAdmin && !allowedTransporterId) {
       return res.status(403).json({ success: false, message: "Access denied" });
     }
 
-    const doc = await VehicleDocument.create({ ...req.body, vehicle_id: vehicle.id });
+    const documentType = String(req.body.document_type || "").trim();
+    if (!DOCUMENT_TYPES.includes(documentType)) {
+      return res.status(400).json({
+        success: false,
+        message: `document_type must be one of: ${DOCUMENT_TYPES.join(", ")}`,
+      });
+    }
+
+    let documentUrl = req.body.document_url || null;
+    if (req.file) {
+      documentUrl = publicUploadPath(req.file.path);
+    }
+    if (!documentUrl) {
+      return res.status(400).json({
+        success: false,
+        message: "Upload a document file or provide document_url",
+      });
+    }
+
+    const doc = await VehicleDocument.create({
+      vehicle_id: vehicle.id,
+      document_type: documentType,
+      document_number: req.body.document_number || null,
+      document_url: documentUrl,
+      issued_at: req.body.issued_at || null,
+      expires_at: req.body.expires_at || null,
+      verification_status: "pending",
+    });
     res.status(201).json({ success: true, data: doc });
   } catch (error) {
     next(error);

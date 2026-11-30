@@ -85,6 +85,14 @@ module.exports = (sequelize) => {
         allowNull: false,
         defaultValue: "pending_verification",
       },
+      status_reason: {
+        type: DataTypes.TEXT,
+        allowNull: true,
+      },
+      status_changed_at: {
+        type: DataTypes.DATE,
+        allowNull: true,
+      },
       last_login: {
         type: DataTypes.DATE,
         allowNull: true,

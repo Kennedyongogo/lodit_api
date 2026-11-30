@@ -3,6 +3,7 @@ const cors = require("cors");
 const compression = require("compression");
 const { initializeModels, setupAssociations } = require("./models");
 const { errorHandler } = require("./middleware/errorHandler");
+const { uploadsRoot } = require("./middleware/upload");
 const authRoutes = require("./routes/authRoutes");
 const usersRoutes = require("./routes/usersRoutes");
 const driversRoutes = require("./routes/driversRoutes");
@@ -20,6 +21,7 @@ app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cors());
 app.use(compression());
+app.use("/uploads", express.static(uploadsRoot));
 
 app.get("/api/health", (_req, res) => {
   res.json({ success: true, service: "lodit-api" });

@@ -1,4 +1,5 @@
 const { Quote, TransportRequest, Vehicle, Transporter, FuelPrice } = require("../models");
+const { assertDriverVerified } = require("../services/driverVerification");
 
 function createQuoteNumber() {
   return `LQ-${Date.now()}`;
@@ -6,6 +7,10 @@ function createQuoteNumber() {
 
 exports.createQuote = async (req, res, next) => {
   try {
+    if (req.user?.role === "driver") {
+      await assertDriverVerified(req.userId);
+    }
+
     const totalAmount = Number(req.body.total_amount || 0);
     const row = await Quote.create({
       ...req.body,
@@ -15,6 +20,14 @@ exports.createQuote = async (req, res, next) => {
     await TransportRequest.update({ status: "quoted" }, { where: { id: row.transport_request_id } });
     res.status(201).json({ success: true, data: row });
   } catch (error) {
+    if (error.status) {
+      return res.status(error.status).json({
+        success: false,
+        message: error.message,
+        code: error.code,
+        verification_status: error.verification_status,
+      });
+    }
     next(error);
   }
 };

@@ -6,8 +6,13 @@ const {
   Vehicle,
   VehicleType,
   VehicleCostProfile,
+  VehicleDocument,
   sequelize,
 } = require("../models");
+const {
+  VERIFICATION_STATUSES,
+  applyDriverVerificationStatus,
+} = require("../services/driverVerification");
 
 async function loadDriverBundle(userId) {
   return User.findByPk(userId, {
@@ -28,12 +33,43 @@ async function loadDriverBundle(userId) {
             include: [
               { model: VehicleType, as: "vehicle_type" },
               { model: VehicleCostProfile, as: "cost_profile" },
+              { model: VehicleDocument, as: "documents" },
             ],
           },
         ],
       },
     ],
   });
+}
+
+function setupSummary(bundle) {
+  const profile = bundle?.driver_profile || null;
+  const vehicles = (bundle?.owned_transporters || []).flatMap((t) => t.vehicles || []);
+  const hasCost = vehicles.some((v) => Boolean(v.cost_profile));
+  const hasImage = vehicles.some((v) => Boolean(v.image_url));
+  const hasDocuments = vehicles.some((v) => (v.documents || []).length > 0);
+  const hasProfilePhoto = Boolean(bundle?.profile_image_url);
+  const setupComplete =
+    Boolean(profile?.license_number) &&
+    hasProfilePhoto &&
+    vehicles.length > 0 &&
+    hasCost &&
+    hasImage &&
+    hasDocuments;
+
+  return {
+    has_driver_profile: Boolean(profile),
+    has_profile_photo: hasProfilePhoto,
+    has_vehicle: vehicles.length > 0,
+    has_cost_profile: hasCost,
+    has_vehicle_image: hasImage,
+    has_vehicle_documents: hasDocuments,
+    setup_complete: setupComplete,
+    verification_status: profile?.verification_status || null,
+    driver_verified: profile?.verification_status === "verified",
+    awaiting_admin_verification:
+      setupComplete && profile?.verification_status === "pending",
+  };
 }
 
 /** After login: become a driver with license details. */
@@ -48,8 +84,14 @@ exports.onboardDriver = async (req, res, next) => {
       years_experience,
       emergency_contact_name,
       emergency_contact_phone,
+      whatsapp_phone,
+      kra_pin,
+      national_id_number,
       create_individual_transporter = true,
       transporter_legal_name,
+      transporter_display_name,
+      transporter_registration_number,
+      transporter_tax_pin,
     } = req.body;
 
     if (!license_number) {
@@ -86,13 +128,36 @@ exports.onboardDriver = async (req, res, next) => {
       return res.status(400).json({ success: false, message: "Admin accounts cannot become drivers" });
     }
 
+    const resolvedNationalId =
+      national_id_number != null && String(national_id_number).trim()
+        ? String(national_id_number).trim()
+        : id_number
+          ? String(id_number).trim()
+          : null;
+
+    await user.update(
+      {
+        role: "driver",
+        whatsapp_phone:
+          whatsapp_phone != null && String(whatsapp_phone).trim()
+            ? String(whatsapp_phone).trim()
+            : user.whatsapp_phone,
+        kra_pin:
+          kra_pin != null && String(kra_pin).trim() ? String(kra_pin).trim() : user.kra_pin,
+        national_id_number: resolvedNationalId || user.national_id_number,
+      },
+      { transaction }
+    );
+
     let transporter = null;
     if (create_individual_transporter) {
       transporter = await Transporter.create(
         {
           type: "individual",
           legal_name: transporter_legal_name || user.full_name,
-          display_name: user.full_name,
+          display_name: transporter_display_name || transporter_legal_name || user.full_name,
+          registration_number: transporter_registration_number || null,
+          tax_pin: transporter_tax_pin || null,
           owner_user_id: user.id,
           support_phone: user.phone,
           support_email: user.email,
@@ -130,18 +195,17 @@ exports.onboardDriver = async (req, res, next) => {
       { transaction }
     );
 
-    await user.update({ role: "driver" }, { transaction });
-
     await transaction.commit();
 
     const bundle = await loadDriverBundle(user.id);
     return res.status(201).json({
       success: true,
-      message: "Driver onboarding started. Add vehicles next, then await verification.",
+      message: "Driver onboarding started. Add vehicles next, then await admin verification.",
       data: {
         user: bundle,
         driver_profile: profile,
         transporter,
+        setup: setupSummary(bundle),
       },
     });
   } catch (error) {
@@ -160,17 +224,199 @@ exports.getMyDriverProfile = async (req, res, next) => {
         code: "DRIVER_ONBOARDING_REQUIRED",
       });
     }
-    return res.json({ success: true, data: bundle });
+    return res.json({
+      success: true,
+      data: bundle,
+      setup: setupSummary(bundle),
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+/** Admin: list drivers, optionally filter by verification_status. */
+exports.listDrivers = async (req, res, next) => {
+  try {
+    const status = req.query.verification_status
+      ? String(req.query.verification_status).trim()
+      : null;
+
+    if (status && !VERIFICATION_STATUSES.includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: "verification_status must be pending, verified, or rejected",
+      });
+    }
+
+    const rows = await User.findAll({
+      where: { role: "driver" },
+      attributes: { exclude: ["password_hash"] },
+      include: [
+        {
+          model: DriverProfile,
+          as: "driver_profile",
+          required: true,
+          ...(status ? { where: { verification_status: status } } : {}),
+          include: [{ model: Transporter, as: "transporter" }],
+        },
+        {
+          model: Transporter,
+          as: "owned_transporters",
+          include: [
+            {
+              model: Vehicle,
+              as: "vehicles",
+              include: [
+                { model: VehicleType, as: "vehicle_type" },
+                { model: VehicleCostProfile, as: "cost_profile" },
+                { model: VehicleDocument, as: "documents" },
+              ],
+            },
+          ],
+        },
+      ],
+      order: [["created_at", "DESC"]],
+    });
+
+    return res.json({
+      success: true,
+      data: rows.map((row) => ({
+        ...row.toJSON(),
+        setup: setupSummary(row),
+      })),
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+/** Admin: approve or reject a driver after setup. */
+exports.updateDriverVerification = async (req, res, next) => {
+  try {
+    const verificationStatus = String(req.body.verification_status || "").trim();
+    if (!VERIFICATION_STATUSES.includes(verificationStatus)) {
+      return res.status(400).json({
+        success: false,
+        message: "verification_status must be pending, verified, or rejected",
+      });
+    }
+
+    const notes = req.body.reason != null || req.body.notes != null
+      ? String(req.body.reason || req.body.notes || "").trim()
+      : "";
+
+    if (verificationStatus === "rejected" && notes.length < 3) {
+      return res.status(400).json({
+        success: false,
+        message: "A reason of at least 3 characters is required to reject a driver",
+      });
+    }
+
+    const user = await User.findByPk(req.params.id);
+    if (!user || user.role !== "driver") {
+      return res.status(404).json({ success: false, message: "Driver not found" });
+    }
+
+    const profile = await DriverProfile.findOne({ where: { user_id: user.id } });
+    if (!profile) {
+      return res.status(404).json({
+        success: false,
+        message: "Driver profile not found. Driver must complete setup first.",
+      });
+    }
+
+    const bundleBefore = await loadDriverBundle(user.id);
+    const setup = setupSummary(bundleBefore);
+    if (verificationStatus === "verified" && !setup.setup_complete) {
+      return res.status(400).json({
+        success: false,
+        message: "Driver setup is incomplete. Review uploads and vehicle details before activating.",
+        setup,
+      });
+    }
+
+    await applyDriverVerificationStatus(profile, verificationStatus);
+    await profile.update({
+      verification_notes: verificationStatus === "verified" ? null : notes || profile.verification_notes,
+    });
+
+    if (verificationStatus === "verified") {
+      await user.update({
+        account_status: "active",
+        is_active: true,
+        status_reason: null,
+        status_changed_at: new Date(),
+      });
+    } else if (verificationStatus === "rejected") {
+      await user.update({
+        account_status: "suspended",
+        is_active: false,
+        status_reason: notes,
+        status_changed_at: new Date(),
+      });
+    }
+
+    const bundle = await loadDriverBundle(user.id);
+
+    return res.json({
+      success: true,
+      message:
+        verificationStatus === "verified"
+          ? "Driver verified and activated"
+          : verificationStatus === "rejected"
+            ? "Driver verification rejected"
+            : "Driver verification set to pending",
+      data: bundle,
+      setup: setupSummary(bundle),
+    });
+  } catch (error) {
+    if (error.status) {
+      return res.status(error.status).json({ success: false, message: error.message });
+    }
+    return next(error);
+  }
+};
+
+/** Admin: full driver setup detail for review. */
+exports.getDriverById = async (req, res, next) => {
+  try {
+    const user = await User.findByPk(req.params.id);
+    if (!user || user.role !== "driver") {
+      return res.status(404).json({ success: false, message: "Driver not found" });
+    }
+    const bundle = await loadDriverBundle(user.id);
+    if (!bundle?.driver_profile) {
+      return res.status(404).json({
+        success: false,
+        message: "Driver profile not found. Driver must complete setup first.",
+      });
+    }
+    return res.json({
+      success: true,
+      data: bundle,
+      setup: setupSummary(bundle),
+    });
   } catch (error) {
     return next(error);
   }
 };
 
 exports.updateMyDriverProfile = async (req, res, next) => {
+  const transaction = await sequelize.transaction();
   try {
-    const profile = await DriverProfile.findOne({ where: { user_id: req.userId } });
+    const profile = await DriverProfile.findOne({
+      where: { user_id: req.userId },
+      transaction,
+    });
     if (!profile) {
+      await transaction.rollback();
       return res.status(404).json({ success: false, message: "Driver profile not found" });
+    }
+
+    const user = await User.findByPk(req.userId, { transaction });
+    if (!user) {
+      await transaction.rollback();
+      return res.status(404).json({ success: false, message: "User not found" });
     }
 
     const allowed = [
@@ -189,18 +435,81 @@ exports.updateMyDriverProfile = async (req, res, next) => {
     if (req.body.license_number && req.body.license_number !== profile.license_number) {
       const taken = await DriverProfile.findOne({
         where: { license_number: String(req.body.license_number).trim() },
+        transaction,
       });
       if (taken) {
+        await transaction.rollback();
         return res.status(409).json({ success: false, message: "license_number already in use" });
       }
       updates.license_number = String(req.body.license_number).trim();
       updates.verification_status = "pending";
     }
 
-    await profile.update(updates);
+    const userUpdates = {};
+    if (req.body.whatsapp_phone !== undefined) {
+      userUpdates.whatsapp_phone = req.body.whatsapp_phone
+        ? String(req.body.whatsapp_phone).trim()
+        : null;
+    }
+    if (req.body.kra_pin !== undefined) {
+      userUpdates.kra_pin = req.body.kra_pin ? String(req.body.kra_pin).trim() : null;
+    }
+    if (req.body.national_id_number !== undefined || req.body.id_number !== undefined) {
+      const national =
+        req.body.national_id_number !== undefined
+          ? req.body.national_id_number
+          : req.body.id_number;
+      userUpdates.national_id_number = national ? String(national).trim() : null;
+      if (updates.id_number === undefined && national != null) {
+        updates.id_number = national ? String(national).trim() : null;
+      }
+    }
+
+    if (Object.keys(userUpdates).length) {
+      await user.update(userUpdates, { transaction });
+    }
+
+    if (profile.transporter_id) {
+      const transporter = await Transporter.findByPk(profile.transporter_id, { transaction });
+      if (transporter) {
+        const transporterUpdates = {};
+        if (req.body.transporter_legal_name !== undefined) {
+          transporterUpdates.legal_name = req.body.transporter_legal_name
+            ? String(req.body.transporter_legal_name).trim()
+            : transporter.legal_name;
+        }
+        if (req.body.transporter_display_name !== undefined) {
+          transporterUpdates.display_name = req.body.transporter_display_name
+            ? String(req.body.transporter_display_name).trim()
+            : transporter.display_name;
+        }
+        if (req.body.transporter_registration_number !== undefined) {
+          transporterUpdates.registration_number = req.body.transporter_registration_number
+            ? String(req.body.transporter_registration_number).trim()
+            : null;
+        }
+        if (req.body.transporter_tax_pin !== undefined) {
+          transporterUpdates.tax_pin = req.body.transporter_tax_pin
+            ? String(req.body.transporter_tax_pin).trim()
+            : null;
+        }
+        if (Object.keys(transporterUpdates).length) {
+          await transporter.update(transporterUpdates, { transaction });
+        }
+      }
+    }
+
+    await profile.update(updates, { transaction });
+    await transaction.commit();
+
     const bundle = await loadDriverBundle(req.userId);
-    return res.json({ success: true, data: bundle });
+    return res.json({
+      success: true,
+      data: bundle,
+      setup: setupSummary(bundle),
+    });
   } catch (error) {
+    await transaction.rollback();
     return next(error);
   }
 };
