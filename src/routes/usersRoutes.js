@@ -4,6 +4,7 @@ const {
   listUsers,
   createUser,
   getMe,
+  updateMe,
   getUserById,
   updateUserRole,
   toggleUserStatus,
@@ -17,6 +18,7 @@ const { uploadProfileImage } = require("../middleware/upload");
 
 const router = express.Router();
 router.get("/me", authenticateUser, cacheGet(30), getMe);
+router.put("/me", authenticateUser, updateMe);
 router.post(
   "/me/avatar",
   authenticateUser,

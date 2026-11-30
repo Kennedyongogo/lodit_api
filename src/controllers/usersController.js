@@ -268,6 +268,105 @@ exports.getMe = async (req, res, next) => {
   }
 };
 
+/** Authenticated user updates own profile (name / email / phone). */
+exports.updateMe = async (req, res, next) => {
+  try {
+    const user = await User.findByPk(req.userId, {
+      attributes: { exclude: ["password_hash"] },
+    });
+    if (!user) {
+      return res.status(404).json({ success: false, message: "User not found" });
+    }
+
+    const full_name =
+      req.body.full_name != null ? String(req.body.full_name).trim() : user.full_name;
+    const email =
+      req.body.email != null ? String(req.body.email).trim().toLowerCase() : user.email;
+    const phone =
+      req.body.phone != null
+        ? String(req.body.phone).trim() || null
+        : user.phone;
+
+    if (!full_name || !email) {
+      return res.status(400).json({
+        success: false,
+        message: "full_name and email are required",
+      });
+    }
+
+    if (email !== user.email) {
+      const existing = await User.findOne({ where: { email } });
+      if (existing && existing.id !== user.id) {
+        return res.status(409).json({ success: false, message: "Email already exists" });
+      }
+    }
+
+    await user.update({ full_name, email, phone });
+    return res.json({
+      success: true,
+      message: "Profile updated",
+      data: publicUser(user),
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+/** Authenticated user changes own password. */
+exports.changeMyPassword = async (req, res, next) => {
+  try {
+    const current_password = String(req.body.current_password || "");
+    const new_password = String(req.body.new_password || "");
+
+    if (!current_password || !new_password) {
+      return res.status(400).json({
+        success: false,
+        message: "current_password and new_password are required",
+      });
+    }
+    if (new_password.length < 8) {
+      return res.status(400).json({
+        success: false,
+        message: "New password must be at least 8 characters",
+      });
+    }
+    if (
+      !/[A-Z]/.test(new_password) ||
+      !/[a-z]/.test(new_password) ||
+      !/\d/.test(new_password) ||
+      !/[!@#$%^&*(),.?":{}|<>]/.test(new_password)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "New password must include uppercase, lowercase, digit, and special character",
+      });
+    }
+
+    const user = await User.findByPk(req.userId);
+    if (!user) {
+      return res.status(404).json({ success: false, message: "User not found" });
+    }
+
+    const ok = await bcrypt.compare(current_password, user.password_hash || "");
+    if (!ok) {
+      return res.status(401).json({
+        success: false,
+        message: "Current password is incorrect",
+      });
+    }
+
+    const password_hash = await bcrypt.hash(new_password, 10);
+    await user.update({ password_hash });
+
+    return res.json({
+      success: true,
+      message: "Password updated",
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
 exports.updateUserRole = async (req, res, next) => {
   try {
     const user = await User.findByPk(req.params.id);
