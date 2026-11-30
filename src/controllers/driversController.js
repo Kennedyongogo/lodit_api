@@ -14,8 +14,58 @@ const {
   applyDriverVerificationStatus,
 } = require("../services/driverVerification");
 
+/**
+ * Deep nested includes (user -> transporters -> vehicles -> cost_profile) truncate
+ * long Postgres/Sequelize column aliases (63-char limit), so fields like
+ * fuel_consumption_km_per_liter become fuel_consumption_km_pe and disappear in the UI.
+ * Load cost profiles in a separate query and attach them.
+ */
+async function attachVehicleCostProfiles(userOrUsers) {
+  const users = (Array.isArray(userOrUsers) ? userOrUsers : [userOrUsers]).filter(Boolean);
+  const vehicles = users.flatMap((user) =>
+    (user.owned_transporters || []).flatMap((t) => t.vehicles || [])
+  );
+  if (!vehicles.length) return userOrUsers;
+
+  const vehicleIds = [...new Set(vehicles.map((v) => v.id).filter(Boolean))];
+  if (!vehicleIds.length) return userOrUsers;
+
+  const profiles = await VehicleCostProfile.findAll({
+    where: { vehicle_id: vehicleIds },
+  });
+  // Attach plain objects so nested toJSON() keeps full field names
+  // (model instances set via setDataValue serialize incorrectly).
+  const byVehicleId = new Map(
+    profiles.map((p) => [p.vehicle_id, p.get({ plain: true })])
+  );
+
+  for (const vehicle of vehicles) {
+    const profile = byVehicleId.get(vehicle.id) || null;
+    if (typeof vehicle.setDataValue === "function") {
+      vehicle.setDataValue("cost_profile", profile);
+      // hasOne accessor ignores setDataValue when the association was not included;
+      // keep dataValues + a direct own-property so v.cost_profile and toJSON both work.
+      if (vehicle.dataValues) vehicle.dataValues.cost_profile = profile;
+      try {
+        Object.defineProperty(vehicle, "cost_profile", {
+          configurable: true,
+          enumerable: true,
+          writable: true,
+          value: profile,
+        });
+      } catch {
+        vehicle.cost_profile = profile;
+      }
+    } else {
+      vehicle.cost_profile = profile;
+    }
+  }
+
+  return userOrUsers;
+}
+
 async function loadDriverBundle(userId) {
-  return User.findByPk(userId, {
+  const bundle = await User.findByPk(userId, {
     attributes: { exclude: ["password_hash"] },
     include: [
       {
@@ -32,7 +82,7 @@ async function loadDriverBundle(userId) {
             as: "vehicles",
             include: [
               { model: VehicleType, as: "vehicle_type" },
-              { model: VehicleCostProfile, as: "cost_profile" },
+              // cost_profile loaded separately — see attachVehicleCostProfiles
               { model: VehicleDocument, as: "documents" },
             ],
           },
@@ -40,12 +90,27 @@ async function loadDriverBundle(userId) {
       },
     ],
   });
+
+  await attachVehicleCostProfiles(bundle);
+  return bundle;
+}
+
+exports.loadDriverBundle = loadDriverBundle;
+exports.attachVehicleCostProfiles = attachVehicleCostProfiles;
+
+function vehicleCostProfile(vehicle) {
+  if (!vehicle) return null;
+  if (typeof vehicle.get === "function") {
+    const viaGet = vehicle.get("cost_profile");
+    if (viaGet) return viaGet;
+  }
+  return vehicle.cost_profile || vehicle.dataValues?.cost_profile || null;
 }
 
 function setupSummary(bundle) {
   const profile = bundle?.driver_profile || null;
   const vehicles = (bundle?.owned_transporters || []).flatMap((t) => t.vehicles || []);
-  const hasCost = vehicles.some((v) => Boolean(v.cost_profile));
+  const hasCost = vehicles.some((v) => Boolean(vehicleCostProfile(v)));
   const hasImage = vehicles.some((v) => Boolean(v.image_url));
   const hasDocuments = vehicles.some((v) => (v.documents || []).length > 0);
   const hasProfilePhoto = Boolean(bundle?.profile_image_url);
@@ -268,7 +333,7 @@ exports.listDrivers = async (req, res, next) => {
               as: "vehicles",
               include: [
                 { model: VehicleType, as: "vehicle_type" },
-                { model: VehicleCostProfile, as: "cost_profile" },
+                // cost_profile loaded separately — see attachVehicleCostProfiles
                 { model: VehicleDocument, as: "documents" },
               ],
             },
@@ -277,6 +342,8 @@ exports.listDrivers = async (req, res, next) => {
       ],
       order: [["created_at", "DESC"]],
     });
+
+    await attachVehicleCostProfiles(rows);
 
     return res.json({
       success: true,

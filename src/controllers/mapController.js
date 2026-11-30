@@ -1,5 +1,5 @@
 const { Op } = require("sequelize");
-const { User, Vehicle, DriverProfile, Transporter } = require("../models");
+const { User, Vehicle, VehicleType, DriverProfile, Transporter } = require("../models");
 
 async function syncDriverVehicleLocations(userId, latitude, longitude) {
   const owned = await Transporter.findAll({
@@ -87,19 +87,80 @@ exports.getMapPresence = async (req, res, next) => {
         last_longitude: { [Op.ne]: null },
         last_location_at: { [Op.gte]: since },
       },
-      attributes: ["id", "full_name", "phone", "role", "last_latitude", "last_longitude", "last_location_at"],
+      attributes: [
+        "id",
+        "full_name",
+        "phone",
+        "role",
+        "profile_image_url",
+        "last_latitude",
+        "last_longitude",
+        "last_location_at",
+      ],
       include: [
         {
           model: DriverProfile,
           as: "driver_profile",
           required: true,
-          attributes: ["id", "verification_status"],
+          attributes: ["id", "verification_status", "transporter_id"],
           where: { verification_status: "verified", is_active: true },
         },
       ],
       order: [["last_location_at", "DESC"]],
       limit: 500,
     });
+
+    const driverIds = drivers.map((d) => d.id);
+    const vehicleByDriverId = new Map();
+
+    if (driverIds.length) {
+      const transporters = await Transporter.findAll({
+        where: { owner_user_id: { [Op.in]: driverIds }, is_active: true },
+        attributes: ["id", "owner_user_id"],
+        include: [
+          {
+            model: Vehicle,
+            as: "vehicles",
+            required: false,
+            where: { is_active: true },
+            attributes: [
+              "id",
+              "registration_number",
+              "make",
+              "model",
+              "image_url",
+              "updated_at",
+            ],
+            include: [
+              {
+                model: VehicleType,
+                as: "vehicle_type",
+                attributes: ["id", "name", "code"],
+              },
+            ],
+          },
+        ],
+      });
+
+      for (const transporter of transporters) {
+        const ownerId = transporter.owner_user_id;
+        const vehicles = transporter.vehicles || [];
+        if (!vehicles.length) continue;
+        // Prefer a vehicle that has an image; otherwise first vehicle.
+        const ranked = [...vehicles].sort((a, b) => {
+          const aImg = a.image_url ? 1 : 0;
+          const bImg = b.image_url ? 1 : 0;
+          if (bImg !== aImg) return bImg - aImg;
+          const aTime = a.updated_at ? new Date(a.updated_at).getTime() : 0;
+          const bTime = b.updated_at ? new Date(b.updated_at).getTime() : 0;
+          return bTime - aTime;
+        });
+        const chosen = ranked[0];
+        if (!vehicleByDriverId.has(ownerId) || chosen.image_url) {
+          vehicleByDriverId.set(ownerId, chosen);
+        }
+      }
+    }
 
     const me = await User.findByPk(req.userId, {
       attributes: ["id", "full_name", "phone", "role", "last_latitude", "last_longitude", "last_location_at"],
@@ -118,15 +179,30 @@ exports.getMapPresence = async (req, res, next) => {
               last_location_at: me.last_location_at,
             }
           : null,
-        drivers: drivers.map((driver) => ({
-          id: driver.id,
-          full_name: driver.full_name,
-          phone: driver.phone,
-          role: driver.role,
-          latitude: Number(driver.last_latitude),
-          longitude: Number(driver.last_longitude),
-          last_location_at: driver.last_location_at,
-        })),
+        drivers: drivers.map((driver) => {
+          const vehicle = vehicleByDriverId.get(driver.id) || null;
+          return {
+            id: driver.id,
+            full_name: driver.full_name,
+            phone: driver.phone,
+            role: driver.role,
+            profile_image_url: driver.profile_image_url || null,
+            latitude: Number(driver.last_latitude),
+            longitude: Number(driver.last_longitude),
+            last_location_at: driver.last_location_at,
+            vehicle: vehicle
+              ? {
+                  id: vehicle.id,
+                  registration_number: vehicle.registration_number,
+                  make: vehicle.make,
+                  model: vehicle.model,
+                  image_url: vehicle.image_url || null,
+                  vehicle_type:
+                    vehicle.vehicle_type?.name || vehicle.vehicle_type?.code || null,
+                }
+              : null,
+          };
+        }),
         focus: {
           country: "Kenya",
           center: { latitude: 0.0236, longitude: 37.9062 },
