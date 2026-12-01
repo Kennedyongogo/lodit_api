@@ -16,7 +16,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from goods_catalog import DEFAULT_GOODS  # noqa: E402
+# Goods catalog is DB-only (passed from Node in the payload).
 
 # COCO labels we trust enough to map directly into our catalog.
 # Intentionally NO automatic "mini fridge" remapping.
@@ -53,9 +53,9 @@ def _num(v, default=None):
 
 def load_goods(payload):
     goods = payload.get("goods")
-    if isinstance(goods, list) and goods:
+    if isinstance(goods, list):
         return goods
-    return DEFAULT_GOODS
+    return []
 
 
 def unknown_goods():
@@ -162,13 +162,92 @@ def read_image_size(image_path: str):
     return None, None
 
 
-# Accept YOLO hits only when confident enough and clearly ahead of runner-up
+# Accept vision hits only when confident enough and clearly ahead of runner-up
 YOLO_MIN_CONF = float(os.environ.get("YOLO_MIN_CONF", "0.45"))
 YOLO_MIN_MARGIN = float(os.environ.get("YOLO_MIN_MARGIN", "0.15"))
 
+# Roboflow Logistics pretrained (warehouse/freight) — set ROBOFLOW_API_KEY to enable
+ROBOFLOW_API_KEY = (os.environ.get("ROBOFLOW_API_KEY") or "").strip()
+ROBOFLOW_LOGISTICS_MODEL = os.environ.get("ROBOFLOW_LOGISTICS_MODEL", "logistics-sz9jr/1")
+ROBOFLOW_MIN_CONF = float(os.environ.get("ROBOFLOW_MIN_CONF", "0.40"))
+
+# Map logistics / COCO labels → LODIT catalog names
+LOGISTICS_TO_HINT = {
+    "cardboard box": "cardboard carton",
+    "cardboard_box": "cardboard carton",
+    "box": "cardboard carton",
+    "wood pallet": "cardboard carton",
+    "wood_pallet": "cardboard carton",
+    "pallet": "cardboard carton",
+    "freight container": "cardboard carton",
+    "freight_container": "cardboard carton",
+    "goods": "cardboard carton",
+    "cargo_only": "cardboard carton",
+}
+
+
+def detect_with_roboflow_logistics(image_path: str):
+    """
+    Existing trained logistics detector (Roboflow Logistics YOLOv8, ~99k images).
+    Requires ROBOFLOW_API_KEY. Returns same shape as detect_with_yolo_raw.
+    """
+    if not ROBOFLOW_API_KEY or not image_path or not os.path.isfile(image_path):
+        return []
+    try:
+        import json as _json
+        import urllib.error
+        import urllib.parse
+        import urllib.request
+    except Exception:
+        return []
+
+    try:
+        conf_pct = int(max(1, min(99, ROBOFLOW_MIN_CONF * 100)))
+        model = ROBOFLOW_LOGISTICS_MODEL.strip().strip("/")
+        qs = urllib.parse.urlencode(
+            {"api_key": ROBOFLOW_API_KEY, "confidence": conf_pct, "overlap": 30}
+        )
+        url = f"https://detect.roboflow.com/{model}?{qs}"
+        with open(image_path, "rb") as fh:
+            body = fh.read()
+        req = urllib.request.Request(
+            url,
+            data=body,
+            method="POST",
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        with urllib.request.urlopen(req, timeout=25) as resp:
+            payload = _json.loads(resp.read().decode("utf-8"))
+        detections = []
+        for p in payload.get("predictions") or []:
+            label = str(p.get("class") or "").lower().replace("_", " ")
+            conf = float(p.get("confidence") or 0) / (
+                100.0 if float(p.get("confidence") or 0) > 1 else 1.0
+            )
+            # Roboflow sometimes returns 0–1, sometimes 0–100
+            if conf > 1:
+                conf = conf / 100.0
+            x = float(p.get("x") or 0)
+            y = float(p.get("y") or 0)
+            w = float(p.get("width") or 0)
+            h = float(p.get("height") or 0)
+            detections.append(
+                {
+                    "class_id": None,
+                    "label": label,
+                    "confidence": conf,
+                    "bbox": [x - w / 2, y - h / 2, x + w / 2, y + h / 2],
+                    "source": "roboflow_logistics",
+                }
+            )
+        detections.sort(key=lambda d: d["confidence"], reverse=True)
+        return detections
+    except Exception:
+        return []
+
 
 def detect_with_yolo_raw(image_path: str):
-    """Return raw YOLO detections — no cargo remapping."""
+    """COCO YOLO fallback — not logistics-trained."""
     if not image_path or not os.path.isfile(image_path):
         return []
     try:
@@ -178,7 +257,6 @@ def detect_with_yolo_raw(image_path: str):
 
     try:
         model = YOLO(os.environ.get("YOLO_MODEL", "yolov8n.pt"))
-        # Low floor to inspect candidates; thresholds applied in identify_object
         results = model.predict(image_path, conf=0.05, verbose=False)
         detections = []
         for r0 in results or []:
@@ -197,6 +275,7 @@ def detect_with_yolo_raw(image_path: str):
                         "label": label,
                         "confidence": conf,
                         "bbox": xyxy,
+                        "source": "coco_yolo",
                     }
                 )
         detections.sort(key=lambda d: d["confidence"], reverse=True)
@@ -205,17 +284,18 @@ def detect_with_yolo_raw(image_path: str):
         return []
 
 
-def yolo_decision(detections):
+def vision_decision(detections):
     """Apply confidence + margin gates. Returns (top, status, evidence)."""
     if not detections:
-        return None, "identification_failed", "No YOLO detections"
+        return None, "identification_failed", "No vision detections"
     top = detections[0]
     top_conf = float(top["confidence"])
+    src = top.get("source") or "vision"
     if top_conf < YOLO_MIN_CONF:
         return (
             top,
             "identification_failed",
-            f"Top YOLO class “{top['label']}” conf {top_conf:.2f} < {YOLO_MIN_CONF}",
+            f"Top {src} class “{top['label']}” conf {top_conf:.2f} < {YOLO_MIN_CONF}",
         )
     if len(detections) > 1:
         margin = top_conf - float(detections[1]["confidence"])
@@ -224,15 +304,42 @@ def yolo_decision(detections):
             return (
                 top,
                 "needs_user_confirmation",
-                f"Ambiguous YOLO top classes {opts} (margin {margin:.2f} < {YOLO_MIN_MARGIN})",
+                f"Ambiguous {src} top classes {opts} (margin {margin:.2f} < {YOLO_MIN_MARGIN})",
             )
-    return top, "ok", f"YOLO “{top['label']}” conf {top_conf:.2f}"
+    return top, "ok", f"{src} “{top['label']}” conf {top_conf:.2f}"
 
 
-def soft_yolo_suggestions(image_path, goods):
+def _label_to_catalog_hints(label: str, goods):
+    """Map a vision label to one or more catalog suggestion names."""
+    low = str(label or "").lower().strip()
+    out = []
+    if low == "refrigerator":
+        out.extend(
+            [
+                "washing machine",
+                "refrigerator",
+                "portable mini refrigerator",
+                "dishwasher",
+            ]
+        )
+        return out
+
+    hint = LOGISTICS_TO_HINT.get(low) or COCO_TO_HINT.get(low) or low
+    mapped = find_goods_by_name(hint, goods)
+    if mapped and mapped.get("name"):
+        out.append(mapped["name"])
+    elif hint and hint not in GENERIC_NAMES:
+        hit, score = match_goods(hint, goods)
+        if hit and score >= 40:
+            out.append(hit.get("name"))
+    return out
+
+
+def soft_vision_suggestions(image_path, goods):
     """
-    Photos are evidence only. YOLO may *suggest* catalog names when confident,
-    but never selects goods or unlocks weight by itself.
+    Photos → soft catalog suggestions only (never auto-price).
+    Prefers Roboflow Logistics pretrained when ROBOFLOW_API_KEY is set;
+    falls back to COCO YOLO.
     """
     if not image_path:
         return {
@@ -241,48 +348,44 @@ def soft_yolo_suggestions(image_path, goods):
             "bbox": None,
             "ai_suggestions": [],
             "visual_evidence": None,
+            "vision_source": None,
         }
 
-    yolo_dets = detect_with_yolo_raw(image_path)
-    if not yolo_dets:
+    dets = detect_with_roboflow_logistics(image_path)
+    source = "roboflow_logistics"
+    if not dets:
+        dets = detect_with_yolo_raw(image_path)
+        source = "coco_yolo"
+
+    if not dets:
         return {
             "yolo_label": None,
             "yolo_confidence": None,
             "bbox": None,
             "ai_suggestions": [],
-            "visual_evidence": "No confident visual hints from photo",
+            "visual_evidence": (
+                "No confident visual hints from photo"
+                + (
+                    " (set ROBOFLOW_API_KEY to use Logistics pretrained model)"
+                    if not ROBOFLOW_API_KEY
+                    else ""
+                )
+            ),
+            "vision_source": None,
         }
 
-    top, yolo_gate, yolo_evidence = yolo_decision(yolo_dets)
+    top, gate, evidence = vision_decision(dets)
     yolo_label = top["label"] if top else None
     yolo_conf = top["confidence"] if top else None
     bbox = top["bbox"] if top else None
     suggestions = []
 
-    # Only surface suggestions when gate is ok or ambiguous (not low-conf noise)
-    if top and yolo_gate in ("ok", "needs_user_confirmation"):
-        for d in yolo_dets[:4]:
+    if top and gate in ("ok", "needs_user_confirmation"):
+        for d in dets[:5]:
             if float(d["confidence"]) < YOLO_MIN_CONF * 0.85:
                 continue
-            hint = COCO_TO_HINT.get(d["label"])
-            if d["label"] == "refrigerator":
-                # COCO fridge is ambiguous — offer appliance choices, never auto-pick
-                suggestions.extend(
-                    [
-                        "washing machine",
-                        "refrigerator",
-                        "portable mini refrigerator",
-                        "dishwasher",
-                    ]
-                )
-            elif hint:
-                mapped = find_goods_by_name(hint, goods)
-                if mapped and mapped.get("name"):
-                    suggestions.append(mapped["name"])
-                else:
-                    suggestions.append(hint)
+            suggestions.extend(_label_to_catalog_hints(d["label"], goods))
 
-    # Dedupe, drop generics
     clean = []
     for s in suggestions:
         low = str(s).lower().strip()
@@ -296,8 +399,18 @@ def soft_yolo_suggestions(image_path, goods):
         "yolo_confidence": yolo_conf,
         "bbox": bbox,
         "ai_suggestions": clean[:6],
-        "visual_evidence": yolo_evidence if clean else "Photo attached as evidence only",
+        "visual_evidence": (
+            f"Logistics model · {evidence}"
+            if source == "roboflow_logistics"
+            else evidence
+        ),
+        "vision_source": source,
     }
+
+
+# Back-compat alias
+soft_yolo_suggestions = soft_vision_suggestions
+yolo_decision = vision_decision
 
 
 def identify_object(payload, goods):
@@ -308,7 +421,7 @@ def identify_object(payload, goods):
     """
     item_name = (payload.get("item_name") or "").strip()
     image_path = payload.get("image_path")
-    soft = soft_yolo_suggestions(image_path, goods)
+    soft = soft_vision_suggestions(image_path, goods)
 
     # Explicit catalog selection / typed name — only path to "identified"
     user_hit, user_score = match_goods(item_name, goods) if item_name else (None, 0)

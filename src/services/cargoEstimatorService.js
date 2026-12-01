@@ -2,42 +2,35 @@ const { spawn } = require("child_process");
 const path = require("path");
 const fs = require("fs");
 const { Goods } = require("../models");
-const { DEFAULT_GOODS } = require("./goodsCatalog");
 
 async function loadGoodsCatalog() {
-  try {
-    const rows = await Goods.findAll({
-      where: { is_active: true },
-      order: [["name", "ASC"]],
-    });
-    if (rows.length) {
-      return rows.map((r) => {
-        const j = r.toJSON();
-        return {
-          id: j.id,
-          name: j.name,
-          category: j.category,
-          subcategory: j.subcategory,
-          aliases: j.aliases || [],
-          typical_length_cm: Number(j.typical_length_cm),
-          typical_width_cm: Number(j.typical_width_cm),
-          typical_height_cm: Number(j.typical_height_cm),
-          typical_weight_kg:
-            j.typical_weight_kg != null ? Number(j.typical_weight_kg) : null,
-          weight_min_kg: j.weight_min_kg != null ? Number(j.weight_min_kg) : null,
-          weight_max_kg: j.weight_max_kg != null ? Number(j.weight_max_kg) : null,
-          weight_method: j.weight_method || "reference",
-          estimated_density:
-            j.estimated_density != null ? Number(j.estimated_density) : null,
-          density_unit: j.density_unit || "kg_per_m3",
-          yolo_labels: j.yolo_labels || [],
-        };
-      });
-    }
-  } catch (_err) {
-    /* fall through */
-  }
-  return DEFAULT_GOODS;
+  // Catalog is DB-only — no hardcoded fallback
+  const rows = await Goods.findAll({
+    where: { is_active: true },
+    order: [["name", "ASC"]],
+  });
+  return rows.map((r) => {
+    const j = r.toJSON();
+    return {
+      id: j.id,
+      name: j.name,
+      category: j.category,
+      subcategory: j.subcategory,
+      aliases: j.aliases || [],
+      typical_length_cm: Number(j.typical_length_cm),
+      typical_width_cm: Number(j.typical_width_cm),
+      typical_height_cm: Number(j.typical_height_cm),
+      typical_weight_kg:
+        j.typical_weight_kg != null ? Number(j.typical_weight_kg) : null,
+      weight_min_kg: j.weight_min_kg != null ? Number(j.weight_min_kg) : null,
+      weight_max_kg: j.weight_max_kg != null ? Number(j.weight_max_kg) : null,
+      weight_method: j.weight_method || "reference",
+      estimated_density:
+        j.estimated_density != null ? Number(j.estimated_density) : null,
+      density_unit: j.density_unit || "kg_per_m3",
+      yolo_labels: j.yolo_labels || [],
+    };
+  });
 }
 
 function estimateCargoWithPython({

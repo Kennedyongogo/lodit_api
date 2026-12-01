@@ -1,5 +1,4 @@
 const { sequelize } = require("../config/database");
-const { DEFAULT_GOODS } = require("./goodsCatalog");
 
 async function columnExists(table, column) {
   const [rows] = await sequelize.query(
@@ -70,40 +69,52 @@ async function ensureLogisticsSchema() {
     // already nullable or unsupported
   }
 
-  let upserts = 0;
-  for (const g of DEFAULT_GOODS) {
-    const [row, created] = await Goods.findOrCreate({
-      where: { name: g.name },
-      defaults: {
-        ...g,
-        density_unit: "kg_per_m3",
-        is_active: true,
-      },
-    });
-    if (!created) {
-      await row.update({
-        category: g.category,
-        subcategory: g.subcategory,
-        aliases: g.aliases,
-        typical_length_cm: g.typical_length_cm,
-        typical_width_cm: g.typical_width_cm,
-        typical_height_cm: g.typical_height_cm,
-        typical_weight_kg: g.typical_weight_kg,
-        weight_min_kg: g.weight_min_kg,
-        weight_max_kg: g.weight_max_kg,
-        weight_method: g.weight_method,
-        estimated_density: g.estimated_density,
-        yolo_labels: g.yolo_labels,
-        is_active: true,
-      });
-    }
-    upserts += 1;
+  // Hardcoded seed catalog removed. One-shot cleanup (set in .env then remove):
+  // CLEAR_SEEDED_GOODS=true  → deactivate previously seeded default names
+  // CLEAR_ALL_GOODS=true     → deactivate every goods row
+  const clearAll = String(process.env.CLEAR_ALL_GOODS || "").toLowerCase() === "true";
+  const clearSeeded =
+    clearAll ||
+    String(process.env.CLEAR_SEEDED_GOODS || "").toLowerCase() === "true";
+
+  if (clearAll) {
+    const [n] = await Goods.update({ is_active: false }, { where: { is_active: true } });
+    added.push(`goods_deactivated_all:${n}`);
+  } else if (clearSeeded) {
+    const seededNames = [
+      "portable mini refrigerator",
+      "refrigerator",
+      "washing machine",
+      "microwave",
+      "cooker",
+      "dishwasher",
+      "metal rod",
+      "television",
+      "generator",
+      "sofa",
+      "mattress",
+      "office chair",
+      "dining table",
+      "wardrobe",
+      "motorcycle",
+      "gas cylinder",
+      "cardboard carton",
+      "maize sack",
+      "cement bag",
+      "sand / aggregate",
+      "general cargo",
+    ];
+    const { Op } = require("sequelize");
+    const [n] = await Goods.update(
+      { is_active: false },
+      { where: { name: { [Op.in]: seededNames }, is_active: true } }
+    );
+    added.push(`goods_deactivated_seeded:${n}`);
   }
-  added.push(`goods_upserted:${upserts}`);
 
   if (added.length) {
     console.log("Schema patches applied:", added.join(", "));
   }
 }
 
-module.exports = { ensureLogisticsSchema, DEFAULT_GOODS };
+module.exports = { ensureLogisticsSchema };
