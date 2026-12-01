@@ -81,12 +81,18 @@ exports.upsertVehicleCostProfile = async (req, res, next) => {
 
     const payload = {
       fuel_consumption_km_per_liter: req.body.fuel_consumption_km_per_liter ?? null,
+      rate_per_km: req.body.rate_per_km ?? null,
       driver_cost_per_trip: req.body.driver_cost_per_trip ?? null,
       maintenance_cost_per_km: req.body.maintenance_cost_per_km ?? null,
       tyre_cost_per_km: req.body.tyre_cost_per_km ?? null,
       depreciation_cost_per_km: req.body.depreciation_cost_per_km ?? null,
       target_margin_pct: req.body.target_margin_pct ?? null,
       min_trip_charge: req.body.min_trip_charge ?? null,
+      loading_fee: req.body.loading_fee ?? null,
+      offloading_fee: req.body.offloading_fee ?? null,
+      waiting_fee_per_hour: req.body.waiting_fee_per_hour ?? null,
+      night_surcharge_pct: req.body.night_surcharge_pct ?? null,
+      return_trip_pct: req.body.return_trip_pct ?? null,
     };
 
     const existing = await VehicleCostProfile.findOne({ where: { vehicle_id: vehicle.id } });

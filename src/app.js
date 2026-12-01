@@ -15,6 +15,7 @@ const bookingsRoutes = require("./routes/bookingsRoutes");
 const fuelRoutes = require("./routes/fuelRoutes");
 const notificationsRoutes = require("./routes/notificationsRoutes");
 const mapRoutes = require("./routes/mapRoutes");
+const goodsRoutes = require("./routes/goodsRoutes");
 
 const app = express();
 app.use(express.json({ limit: "10mb" }));
@@ -30,6 +31,7 @@ app.get("/api/health", (_req, res) => {
 app.use("/api/auth", authRoutes);
 app.use("/api/users", usersRoutes);
 app.use("/api/map", mapRoutes);
+app.use("/api/goods", goodsRoutes);
 app.use("/api/drivers", driversRoutes);
 app.use("/api/transporters", transportersRoutes);
 app.use("/api/vehicles", vehiclesRoutes);

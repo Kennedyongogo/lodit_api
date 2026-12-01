@@ -3,6 +3,7 @@ const { app, appInitialized } = require("./app");
 const config = require("./config/config");
 const { testConnections } = require("./config/database");
 const { connectRedis, closeRedis } = require("./services/redisClient");
+const { ensureLogisticsSchema } = require("./services/ensureSchema");
 
 const PORT = process.env.PORT || 4000;
 
@@ -10,6 +11,9 @@ async function createServer() {
   try {
     await testConnections();
     await appInitialized;
+    await ensureLogisticsSchema().catch((err) => {
+      console.warn("Schema ensure skipped:", err.message);
+    });
     await connectRedis();
 
     const server = http.createServer(app);

@@ -5,6 +5,7 @@ const multer = require("multer");
 const uploadsRoot = path.join(__dirname, "../../uploads");
 const vehicleUploadsDir = path.join(uploadsRoot, "vehicles");
 const profileUploadsDir = path.join(uploadsRoot, "profiles");
+const cargoUploadsDir = path.join(uploadsRoot, "cargo");
 
 function ensureDir(dir) {
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
@@ -12,6 +13,7 @@ function ensureDir(dir) {
 
 ensureDir(vehicleUploadsDir);
 ensureDir(profileUploadsDir);
+ensureDir(cargoUploadsDir);
 
 function makeStorage(destinationDir) {
   return multer.diskStorage({
@@ -64,6 +66,12 @@ const uploadProfileImage = multer({
   limits: { fileSize: 5 * 1024 * 1024 },
 });
 
+const uploadCargoImage = multer({
+  storage: makeStorage(cargoUploadsDir),
+  fileFilter: imageOnlyFilter,
+  limits: { fileSize: 8 * 1024 * 1024 },
+});
+
 function publicUploadPath(absoluteOrRelative) {
   const rel = path.relative(uploadsRoot, absoluteOrRelative).replace(/\\/g, "/");
   return `/uploads/${rel}`;
@@ -73,5 +81,6 @@ module.exports = {
   uploadsRoot,
   uploadVehicleFile,
   uploadProfileImage,
+  uploadCargoImage,
   publicUploadPath,
 };

@@ -15,6 +15,9 @@ const TransportRequest = require("./transportRequest")(sequelize);
 const CargoItem = require("./cargoItem")(sequelize);
 const CargoImage = require("./cargoImage")(sequelize);
 const CargoEstimate = require("./cargoEstimate")(sequelize);
+const Goods = require("./goods")(sequelize);
+const ImageEstimate = require("./imageEstimate")(sequelize);
+const WeightVerification = require("./weightVerification")(sequelize);
 const Route = require("./route")(sequelize);
 
 const FuelPrice = require("./fuelPrice")(sequelize);
@@ -48,6 +51,9 @@ const models = {
   CargoItem,
   CargoImage,
   CargoEstimate,
+  Goods,
+  ImageEstimate,
+  WeightVerification,
   Route,
   FuelPrice,
   VehicleCostProfile,
@@ -99,6 +105,18 @@ const setupAssociations = () => {
   CargoImage.belongsTo(CargoItem, { foreignKey: "cargo_item_id", as: "cargo_item" });
   CargoItem.hasMany(CargoEstimate, { foreignKey: "cargo_item_id", as: "estimates" });
   CargoEstimate.belongsTo(CargoItem, { foreignKey: "cargo_item_id", as: "cargo_item" });
+
+  User.hasMany(ImageEstimate, { foreignKey: "user_id", as: "image_estimates" });
+  ImageEstimate.belongsTo(User, { foreignKey: "user_id", as: "user" });
+  Goods.hasMany(ImageEstimate, { foreignKey: "goods_id", as: "image_estimates" });
+  ImageEstimate.belongsTo(Goods, { foreignKey: "goods_id", as: "goods" });
+  CargoItem.hasMany(ImageEstimate, { foreignKey: "cargo_item_id", as: "image_estimates" });
+  ImageEstimate.belongsTo(CargoItem, { foreignKey: "cargo_item_id", as: "cargo_item" });
+  ImageEstimate.hasMany(WeightVerification, { foreignKey: "image_estimate_id", as: "verifications" });
+  WeightVerification.belongsTo(ImageEstimate, { foreignKey: "image_estimate_id", as: "image_estimate" });
+  User.hasMany(WeightVerification, { foreignKey: "verified_by", as: "weight_verifications" });
+  WeightVerification.belongsTo(User, { foreignKey: "verified_by", as: "verifier" });
+
   TransportRequest.hasMany(Route, { foreignKey: "transport_request_id", as: "routes" });
   Route.belongsTo(TransportRequest, { foreignKey: "transport_request_id", as: "transport_request" });
 
@@ -174,6 +192,9 @@ const initializeModels = async () => {
     CargoItem,
     CargoImage,
     CargoEstimate,
+    Goods,
+    ImageEstimate,
+    WeightVerification,
     Route,
     FuelPrice,
     VehicleCostProfile,
