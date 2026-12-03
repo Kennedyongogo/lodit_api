@@ -195,7 +195,7 @@ exports.getCustomerMyStats = async (req, res, next) => {
     const now = Date.now();
 
     const bookings = await Booking.findAll({
-      where: { customer_user_id: customerId },
+      where: { customer_id: customerId },
       include: [
         {
           model: Quote,
