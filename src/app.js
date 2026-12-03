@@ -16,6 +16,17 @@ const fuelRoutes = require("./routes/fuelRoutes");
 const notificationsRoutes = require("./routes/notificationsRoutes");
 const mapRoutes = require("./routes/mapRoutes");
 const goodsRoutes = require("./routes/goodsRoutes");
+const jobsRoutes = require("./routes/jobsRoutes");
+const deliveriesRoutes = require("./routes/deliveriesRoutes");
+const adminRoutes = require("./routes/adminRoutes");
+const { mpesaRouter, paymentsRouter } = require("./routes/paymentsRoutes");
+const {
+  invoicesRouter,
+  disputesRouter,
+  reviewsRouter,
+  privacyRouter,
+  ussdRouter,
+} = require("./routes/operationsRoutes");
 
 const app = express();
 app.use(express.json({ limit: "10mb" }));
@@ -40,6 +51,16 @@ app.use("/api/quotes", quotesRoutes);
 app.use("/api/bookings", bookingsRoutes);
 app.use("/api/fuel-prices", fuelRoutes);
 app.use("/api/notifications", notificationsRoutes);
+app.use("/api/jobs", jobsRoutes);
+app.use("/api/deliveries", deliveriesRoutes);
+app.use("/api/mpesa", mpesaRouter);
+app.use("/api/payments", paymentsRouter);
+app.use("/api/invoices", invoicesRouter);
+app.use("/api/disputes", disputesRouter);
+app.use("/api/reviews", reviewsRouter);
+app.use("/api/privacy", privacyRouter);
+app.use("/api/ussd", ussdRouter);
+app.use("/api/admin", adminRoutes);
 
 const appInitialized = (async () => {
   setupAssociations();

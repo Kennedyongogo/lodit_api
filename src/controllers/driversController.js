@@ -493,6 +493,7 @@ exports.updateMyDriverProfile = async (req, res, next) => {
       "years_experience",
       "emergency_contact_name",
       "emergency_contact_phone",
+      "goods_license_expires_at",
     ];
     const updates = {};
     for (const key of allowed) {

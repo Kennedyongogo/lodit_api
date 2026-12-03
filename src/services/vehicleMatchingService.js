@@ -148,6 +148,8 @@ async function matchVehiclesForRequest({
     const hasSlot =
       Array.isArray(vehicle.availability_slots) && vehicle.availability_slots.length > 0;
     const costProfile = vehicle.cost_profile?.toJSON?.() || vehicle.cost_profile || {};
+    // Vehicles without a driver-set rate per km are never offered to customers.
+    if (!(Number(costProfile.rate_per_km) > 0)) continue;
 
     const pricing = calculateTripCost({
       distance_km,

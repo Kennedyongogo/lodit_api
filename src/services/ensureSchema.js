@@ -41,8 +41,8 @@ async function ensureLogisticsSchema() {
     // optional
   }
 
-  const { Goods, ImageEstimate, WeightVerification } = require("../models");
-  for (const model of [Goods, ImageEstimate, WeightVerification]) {
+  const { Goods, ImageEstimate, WeightVerification, JobOffer, Invoice, Dispute, VehicleType } = require("../models");
+  for (const model of [Goods, ImageEstimate, WeightVerification, JobOffer, Invoice, Dispute]) {
     await model.sync();
   }
 
@@ -58,6 +58,10 @@ async function ensureLogisticsSchema() {
     if (await addColumnIfMissing("goods", col, ddl)) {
       added.push(`goods.${col}`);
     }
+  }
+
+  if (await addColumnIfMissing("cargo_items", "description", "TEXT")) {
+    added.push("cargo_items.description");
   }
 
   // Allow null density for reference-weight goods
@@ -110,6 +114,41 @@ async function ensureLogisticsSchema() {
       { where: { name: { [Op.in]: seededNames }, is_active: true } }
     );
     added.push(`goods_deactivated_seeded:${n}`);
+  }
+
+  // Data protection, landmarks, insurance, receiver codes, driver ratings and compliance.
+  const additiveColumns = [
+    ["users", "privacy_consent_at", "TIMESTAMPTZ"],
+    ["users", "deletion_requested_at", "TIMESTAMPTZ"],
+    ["transport_requests", "pickup_landmark", "VARCHAR(160)"],
+    ["transport_requests", "delivery_landmark", "VARCHAR(160)"],
+    ["bookings", "insurance_selected", "BOOLEAN NOT NULL DEFAULT false"],
+    ["bookings", "insured_value", "DECIMAL(12,2)"],
+    ["bookings", "insurance_premium", "DECIMAL(12,2)"],
+    ["deliveries", "receiver_otp", "VARCHAR(10)"],
+    ["driver_profiles", "rating_avg", "DECIMAL(3,2)"],
+    ["driver_profiles", "rating_count", "INTEGER NOT NULL DEFAULT 0"],
+    ["driver_profiles", "goods_license_expires_at", "DATE"],
+  ];
+  for (const [table, column, ddl] of additiveColumns) {
+    try {
+      if (await addColumnIfMissing(table, column, ddl)) {
+        added.push(`${table}.${column}`);
+      }
+    } catch (err) {
+      console.warn(`Schema patch ${table}.${column} skipped:`, err.message);
+    }
+  }
+
+  // Vehicle types for the Kenyan market (idempotent).
+  const kenyanVehicleTypes = [
+    { code: "boda_boda", name: "Boda boda", description: "Motorcycle courier for small parcels", min_payload_kg: 5, max_payload_kg: 60 },
+    { code: "tuk_tuk", name: "Tuk-tuk", description: "Three-wheeler for small loads", min_payload_kg: 50, max_payload_kg: 500 },
+    { code: "matatu", name: "Matatu (14-seater)", description: "Van-based passenger matatu carrying light cargo", min_payload_kg: 200, max_payload_kg: 1000 },
+  ];
+  for (const type of kenyanVehicleTypes) {
+    const [, created] = await VehicleType.findOrCreate({ where: { code: type.code }, defaults: type });
+    if (created) added.push(`vehicle_type:${type.code}`);
   }
 
   if (added.length) {

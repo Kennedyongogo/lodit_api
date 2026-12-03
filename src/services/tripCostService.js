@@ -12,9 +12,24 @@ function n(v, fallback = 0) {
  * Derive the advertised rate per km for a vehicle.
  * Prefers explicit rate_per_km; otherwise builds from operating costs + margin.
  */
+/**
+ * Fuel-linked surcharge per km: when diesel rises above the baseline price,
+ * the extra cost per litre is spread over the km the vehicle travels per litre.
+ * Baseline comes from FUEL_BASELINE_KES_PER_LITRE (default 180).
+ */
+function fuelSurchargePerKm(costProfile = {}, fuelPricePerLiter = null) {
+  const consumption = n(costProfile.fuel_consumption_km_per_liter, 0);
+  const price = n(fuelPricePerLiter, NaN);
+  const baseline = n(process.env.FUEL_BASELINE_KES_PER_LITRE, 180);
+  if (consumption <= 0 || !Number.isFinite(price)) return 0;
+  return Number((Math.max(price - baseline, 0) / consumption).toFixed(4));
+}
+
 function resolveRatePerKm(costProfile = {}, fuelPricePerLiter = null) {
   const explicit = n(costProfile.rate_per_km, NaN);
-  if (Number.isFinite(explicit) && explicit > 0) return explicit;
+  if (Number.isFinite(explicit) && explicit > 0) {
+    return Number((explicit + fuelSurchargePerKm(costProfile, fuelPricePerLiter)).toFixed(4));
+  }
 
   const consumption = n(costProfile.fuel_consumption_km_per_liter, 0); // km per liter
   const fuelPerKm =
@@ -79,6 +94,7 @@ function calculateTripCost({
     breakdown: {
       distance_km: D,
       rate_per_km: R,
+      fuel_surcharge_per_km: fuelSurchargePerKm(costProfile, fuelPricePerLiter),
       distance_charge: Number(distanceCharge.toFixed(2)),
       loading_fee: L,
       offloading_fee: U,
@@ -97,5 +113,6 @@ function calculateTripCost({
 
 module.exports = {
   resolveRatePerKm,
+  fuelSurchargePerKm,
   calculateTripCost,
 };

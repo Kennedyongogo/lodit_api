@@ -173,6 +173,8 @@ exports.createTransportRequest = async (req, res, next) => {
       delivery_address_text: req.body.delivery_address_text,
       delivery_latitude: req.body.delivery_latitude ?? null,
       delivery_longitude: req.body.delivery_longitude ?? null,
+      pickup_landmark: req.body.pickup_landmark ? String(req.body.pickup_landmark).trim().slice(0, 160) : null,
+      delivery_landmark: req.body.delivery_landmark ? String(req.body.delivery_landmark).trim().slice(0, 160) : null,
       preferred_pickup_at: req.body.preferred_pickup_at || null,
       notes: req.body.notes || null,
       requested_service: req.body.requested_service || "household",
@@ -234,7 +236,8 @@ exports.addCargoItem = async (req, res, next) => {
 
     const item = await CargoItem.create({
       transport_request_id: requestRow.id,
-      item_name: req.body.item_name || "Cargo",
+      item_name: String(req.body.item_name || "Cargo").slice(0, 120),
+      description: req.body.description ? String(req.body.description).slice(0, 2000) : null,
       quantity: req.body.quantity || 1,
       declared_weight_kg: req.body.declared_weight_kg ?? null,
       declared_length_cm: req.body.declared_length_cm ?? null,
@@ -361,26 +364,31 @@ function mergeMultiImageEstimates(results = []) {
     best.identification_status = "partially_identified";
     best.detected_label = best.detected_label || "household appliance";
     best.category = best.category || "home_appliances";
-    best.estimated_weight_kg = null;
-    best.weight_min_kg = null;
-    best.weight_max_kg = null;
+    if (best.weight_source !== "customer_declared") {
+      best.estimated_weight_kg = null;
+      best.weight_min_kg = null;
+      best.weight_max_kg = null;
+      best.pricing_status = "price_pending";
+      best.weight_method = "deferred";
+    }
     best.estimated_volume_m3 = null;
     best.volume_is_rough = false;
     best.volume_confidence = 0;
-    best.pricing_status = "price_pending";
-    best.weight_method = "deferred";
     best.candidate_types = [...candidates];
   }
 
   if (!identified.length && !partial.length) {
-    best.estimated_weight_kg = null;
-    best.weight_min_kg = null;
-    best.weight_max_kg = null;
+    // Customer-declared weight survives unidentified goods; volume is still cleared.
+    if (best.weight_source !== "customer_declared") {
+      best.estimated_weight_kg = null;
+      best.weight_min_kg = null;
+      best.weight_max_kg = null;
+      best.pricing_status = "price_pending";
+      best.weight_method = "deferred";
+    }
     best.estimated_volume_m3 = null;
     best.volume_is_rough = false;
     best.volume_confidence = 0;
-    best.pricing_status = "price_pending";
-    best.weight_method = "deferred";
     best.identification_status = "identification_failed";
   }
 

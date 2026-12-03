@@ -1,13 +1,23 @@
+const { captureException } = require("../services/monitoring");
+
 // Error handling middleware
 const errorHandler = (err, req, res, next) => {
-  console.error("Error:", err);
-
   // Default error
   let error = {
     success: false,
     message: err.message || "Internal Server Error",
     status: err.status || 500,
   };
+
+  // Application errors may carry a machine-readable code and extra details.
+  if (typeof err.code === "string" && !err.code.startsWith("LIMIT_")) {
+    error.code = err.code;
+  }
+  if (Array.isArray(err.problems)) error.problems = err.problems;
+
+  if (error.status >= 500) {
+    captureException(err, { method: req.method, path: req.originalUrl });
+  }
 
   // Sequelize validation errors
   if (err.name === "SequelizeValidationError") {

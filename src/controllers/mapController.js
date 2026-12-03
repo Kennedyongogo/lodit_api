@@ -1,6 +1,64 @@
 const { Op } = require("sequelize");
 const { User, Vehicle, VehicleType, DriverProfile, Transporter } = require("../models");
 
+exports.searchPlaces = async (req, res, next) => {
+  try {
+    const q = String(req.query.q || "").trim();
+    if (q.length < 2) {
+      return res.json({ success: true, data: [] });
+    }
+
+    const fetchNominatim = async (countryCode) => {
+      const params = new URLSearchParams({
+        q,
+        format: "json",
+        addressdetails: "1",
+        limit: "6",
+      });
+      if (countryCode) params.set("countrycodes", countryCode);
+      const url = `https://nominatim.openstreetmap.org/search?${params.toString()}`;
+      const resp = await fetch(url, {
+        headers: {
+          "User-Agent": "LODIT-Logistics/1.0 (https://lodit.co.ke)",
+          Accept: "application/json",
+          "Accept-Language": "en",
+        },
+      });
+      if (!resp.ok) return [];
+      const rows = await resp.json();
+      return Array.isArray(rows) ? rows : [];
+    };
+
+    let rows = await fetchNominatim("ke");
+    if (!rows.length) {
+      rows = await fetchNominatim(null);
+    }
+
+    const data = rows
+      .map((r) => {
+        const lat = Number(r.lat);
+        const lng = Number(r.lon);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+        const parts = String(r.display_name || "").split(",").map((s) => s.trim());
+        const primary = parts[0] || r.name || q;
+        const secondary = parts.slice(1, 4).join(", ");
+        return {
+          id: String(r.place_id || `${lat},${lng}`),
+          primary,
+          secondary,
+          label: r.display_name || primary,
+          latitude: Number(lat.toFixed(7)),
+          longitude: Number(lng.toFixed(7)),
+        };
+      })
+      .filter(Boolean);
+
+    return res.json({ success: true, data });
+  } catch (error) {
+    return next(error);
+  }
+};
+
 async function syncDriverVehicleLocations(userId, latitude, longitude) {
   const owned = await Transporter.findAll({
     where: { owner_user_id: userId, is_active: true },

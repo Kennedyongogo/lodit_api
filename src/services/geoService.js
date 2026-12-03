@@ -46,11 +46,124 @@ async function postgisDistanceKm(sequelize, lat1, lon1, lat2, lon2) {
   }
 }
 
+/** Turns an OSRM maneuver into a short driver instruction, e.g. "Turn left onto Ngong Road". */
+function stepInstruction(step) {
+  const m = step?.maneuver || {};
+  const onto = step?.name ? ` onto ${step.name}` : "";
+  const modifier = m.modifier ? ` ${m.modifier}` : "";
+  switch (m.type) {
+    case "depart":
+      return `Head${modifier || " off"}${step?.name ? ` on ${step.name}` : ""}`;
+    case "arrive":
+      return "Arrive at your destination";
+    case "turn":
+      return `Turn${modifier}${onto}`;
+    case "new name":
+      return `Continue${onto || " on the road"}`;
+    case "continue":
+      return `Continue${modifier}${onto}`;
+    case "merge":
+      return `Merge${modifier}${onto}`;
+    case "fork":
+      return `Keep${modifier}${onto}`;
+    case "end of road":
+      return `Turn${modifier}${onto} at the end of the road`;
+    case "roundabout":
+    case "rotary":
+    case "roundabout turn":
+      return `Enter the roundabout${onto}`;
+    case "exit roundabout":
+    case "exit rotary":
+      return `Exit the roundabout${onto}`;
+    default:
+      return `Continue${modifier}${onto}`;
+  }
+}
+
+function buildDirectionSteps(legs) {
+  const steps = [];
+  for (const leg of legs || []) {
+    for (const step of leg.steps || []) {
+      const text = stepInstruction(step).trim();
+      if (step?.maneuver?.type === "depart" && steps.length) continue;
+      steps.push({
+        text: text.charAt(0).toUpperCase() + text.slice(1),
+        km: Number(((step.distance || 0) / 1000).toFixed(2)),
+        minutes: Number(((step.duration || 0) / 60).toFixed(1)),
+      });
+    }
+  }
+  return steps.filter((s) => s.text && s.km >= 0);
+}
+
+const ORS_BASE = process.env.ORS_BASE_URL || "https://api.openrouteservice.org";
+
+/** OpenRouteService (hosted, API key). Returns the same shape as osrmRoute, or null. */
+async function orsRoute(lat1, lon1, lat2, lon2) {
+  const key = process.env.ORS_API_KEY;
+  if (!key) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), Number(process.env.ROUTING_TIMEOUT_MS || 8000));
+  try {
+    const res = await fetch(`${ORS_BASE}/v2/directions/driving-car/geojson`, {
+      method: "POST",
+      headers: {
+        Authorization: key,
+        "Content-Type": "application/json",
+        Accept: "application/json, application/geo+json",
+      },
+      body: JSON.stringify({
+        coordinates: [
+          [toNum(lon1), toNum(lat1)],
+          [toNum(lon2), toNum(lat2)],
+        ],
+        instructions: true,
+      }),
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const feature = data?.features?.[0];
+    if (!feature) return null;
+    const summary = feature.properties?.summary || {};
+    const steps = (feature.properties?.segments || []).flatMap((segment) =>
+      (segment.steps || []).map((step) => ({
+        text: String(step.instruction || "Continue").replace(/^./, (c) => c.toUpperCase()),
+        km: Number(((step.distance || 0) / 1000).toFixed(2)),
+        minutes: Number(((step.duration || 0) / 60).toFixed(1)),
+      }))
+    );
+    return {
+      km: Number(((summary.distance || 0) / 1000).toFixed(3)),
+      duration_minutes: Number(((summary.duration || 0) / 60).toFixed(2)),
+      geometry: feature.geometry || null,
+      steps,
+      provider: "ors",
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Driving route from the configured provider (ROUTING_PROVIDER=ors|osrm).
+ * Falls back to OSRM when the hosted provider is not configured or fails.
+ */
+async function drivingRoute(lat1, lon1, lat2, lon2) {
+  if (String(process.env.ROUTING_PROVIDER || "osrm").toLowerCase() === "ors") {
+    const ors = await orsRoute(lat1, lon1, lat2, lon2);
+    if (ors) return ors;
+  }
+  return osrmRoute(lat1, lon1, lat2, lon2);
+}
+
 async function osrmRoute(lat1, lon1, lat2, lon2) {
   const url =
     `${OSRM_BASE}/route/v1/driving/` +
     `${toNum(lon1)},${toNum(lat1)};${toNum(lon2)},${toNum(lat2)}` +
-    `?overview=full&geometries=geojson`;
+    `?overview=full&geometries=geojson&steps=true`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), Number(process.env.OSRM_TIMEOUT_MS || 8000));
   try {
@@ -63,6 +176,7 @@ async function osrmRoute(lat1, lon1, lat2, lon2) {
       km: Number((route.distance / 1000).toFixed(3)),
       duration_minutes: Number((route.duration / 60).toFixed(2)),
       geometry: route.geometry || null,
+      steps: buildDirectionSteps(route.legs),
       provider: "osrm",
     };
   } catch {
@@ -88,7 +202,7 @@ async function resolveTripDistance({ sequelize, pickup, delivery }) {
     throw err;
   }
 
-  const osrm = await osrmRoute(lat1, lon1, lat2, lon2);
+  const osrm = await drivingRoute(lat1, lon1, lat2, lon2);
   if (osrm) {
     return {
       distance_km: osrm.km,
@@ -126,6 +240,9 @@ async function resolveTripDistance({ sequelize, pickup, delivery }) {
 
 module.exports = {
   haversineKm,
+  osrmRoute,
+  drivingRoute,
+  buildDirectionSteps,
   resolveTripDistance,
   toNum,
 };

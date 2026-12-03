@@ -121,6 +121,16 @@ module.exports = (sequelize) => {
         type: DataTypes.DATE,
         allowNull: true,
       },
+      /** Data protection: when the user accepted the privacy policy. */
+      privacy_consent_at: {
+        type: DataTypes.DATE,
+        allowNull: true,
+      },
+      /** Data protection: set when the user asks for account and data deletion. */
+      deletion_requested_at: {
+        type: DataTypes.DATE,
+        allowNull: true,
+      },
       is_active: {
         type: DataTypes.BOOLEAN,
         defaultValue: true,

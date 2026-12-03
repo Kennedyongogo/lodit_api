@@ -13,6 +13,9 @@ module.exports = (sequelize) => {
       delivery_address_text: { type: DataTypes.STRING(255), allowNull: false },
       delivery_latitude: { type: DataTypes.DECIMAL(10, 7), allowNull: true },
       delivery_longitude: { type: DataTypes.DECIMAL(10, 7), allowNull: true },
+      /** Kenyan addresses are often landmarks rather than street numbers. */
+      pickup_landmark: { type: DataTypes.STRING(160), allowNull: true },
+      delivery_landmark: { type: DataTypes.STRING(160), allowNull: true },
       preferred_pickup_at: { type: DataTypes.DATE, allowNull: true },
       notes: { type: DataTypes.TEXT, allowNull: true },
       requested_service: {

@@ -17,6 +17,8 @@ module.exports = (sequelize) => {
       pickup_confirmed_at: { type: DataTypes.DATE, allowNull: true },
       delivered_at: { type: DataTypes.DATE, allowNull: true },
       failure_reason: { type: DataTypes.STRING(255), allowNull: true },
+      /** 6-digit code the receiver gives the driver. Shown only to the customer. */
+      receiver_otp: { type: DataTypes.STRING(10), allowNull: true },
     },
     {
       tableName: "deliveries",

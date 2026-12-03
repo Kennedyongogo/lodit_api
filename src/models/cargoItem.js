@@ -14,6 +14,8 @@ module.exports = (sequelize) => {
       declared_height_cm: { type: DataTypes.DECIMAL(10, 2), allowNull: true },
       is_fragile: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
       special_handling_notes: { type: DataTypes.STRING(255), allowNull: true },
+      // Customer's own words about what is being moved (free text, optional).
+      description: { type: DataTypes.TEXT, allowNull: true },
     },
     {
       tableName: "cargo_items",

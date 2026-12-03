@@ -512,7 +512,17 @@ def estimate_weight(detected_goods, identity, payload):
     width = override_w if override_w else _num(detected_goods.get("typical_width_cm"), 60)
     height = override_h if override_h else _num(detected_goods.get("typical_height_cm"), 70)
 
-    if status in ("identification_failed", "partially_identified") and str(
+    # Customer-typed weight is authoritative even when the goods are not in the catalog.
+    declared_value = None
+    if declared_weight not in (None, ""):
+        try:
+            declared_value = float(declared_weight)
+        except (TypeError, ValueError):
+            declared_value = None
+    has_declared = declared_value is not None and declared_value > 0
+    unidentified = status in ("identification_failed", "partially_identified")
+
+    if not has_declared and unidentified and str(
         identity.get("object_name") or ""
     ).lower() in ("unknown", "household appliance"):
         return {
@@ -645,6 +655,12 @@ def estimate_weight(detected_goods, identity, payload):
             method_used = "none"
             weight_min = None
             weight_max = None
+
+    # Unknown goods: keep the customer's weight but do not invent a volume from default dimensions.
+    if customer_override and unidentified:
+        length = width = height = None
+        volume_total = None
+        volume_is_rough = False
 
     return {
         "estimated_length_cm": round(length, 2) if length is not None else None,

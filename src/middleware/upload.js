@@ -15,6 +15,9 @@ ensureDir(vehicleUploadsDir);
 ensureDir(profileUploadsDir);
 ensureDir(cargoUploadsDir);
 
+const podUploadsDir = path.join(uploadsRoot, "pod");
+ensureDir(podUploadsDir);
+
 function makeStorage(destinationDir) {
   return multer.diskStorage({
     destination: (_req, _file, cb) => {
@@ -66,6 +69,13 @@ const uploadProfileImage = multer({
   limits: { fileSize: 5 * 1024 * 1024 },
 });
 
+/** Proof-of-delivery photo: image only, 8 MB max. */
+const uploadPodPhoto = multer({
+  storage: makeStorage(podUploadsDir),
+  fileFilter: imageOnlyFilter,
+  limits: { fileSize: 8 * 1024 * 1024 },
+});
+
 const uploadCargoImage = multer({
   storage: makeStorage(cargoUploadsDir),
   fileFilter: imageOnlyFilter,
@@ -82,5 +92,6 @@ module.exports = {
   uploadVehicleFile,
   uploadProfileImage,
   uploadCargoImage,
+  uploadPodPhoto,
   publicUploadPath,
 };

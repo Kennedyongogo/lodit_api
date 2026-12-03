@@ -1,4 +1,5 @@
-const { DriverProfile, Transporter, Vehicle, sequelize } = require("../models");
+const { DriverProfile, Transporter, Vehicle, VehicleDocument, sequelize } = require("../models");
+const { evaluateCompliance } = require("./policy");
 
 const VERIFICATION_STATUSES = ["pending", "verified", "rejected"];
 
@@ -30,6 +31,54 @@ async function assertDriverVerified(userId) {
     error.status = 403;
     error.code = "DRIVER_VERIFICATION_REQUIRED";
     error.verification_status = profile.verification_status;
+    throw error;
+  }
+  return profile;
+}
+
+/**
+ * Verified drivers may still be blocked from jobs when a vehicle document has expired
+ * (insurance, NTSA inspection, road licence) or the goods-carrier licence has lapsed.
+ * Missing documents block only when REQUIRE_VEHICLE_DOCUMENTS=true.
+ */
+async function assertDriverCompliant(userId) {
+  const profile = await assertDriverVerified(userId);
+
+  const ownedTransporters = await Transporter.findAll({
+    where: { owner_user_id: userId },
+    attributes: ["id"],
+  });
+  const transporterIds = [
+    ...new Set([profile.transporter_id, ...ownedTransporters.map((t) => t.id)].filter(Boolean)),
+  ];
+
+  const vehicles = transporterIds.length
+    ? await Vehicle.findAll({ where: { transporter_id: transporterIds }, attributes: ["id"] })
+    : [];
+  const vehicleIds = vehicles.map((v) => v.id);
+
+  const docs = vehicleIds.length
+    ? await VehicleDocument.findAll({
+        where: { vehicle_id: vehicleIds },
+        attributes: ["vehicle_id", "document_type", "expires_at", "verification_status"],
+        raw: true,
+      })
+    : [];
+
+  const result = evaluateCompliance({
+    vehicleIds,
+    docs,
+    goodsLicenseExpiresAt: profile.goods_license_expires_at,
+    requireDocuments: String(process.env.REQUIRE_VEHICLE_DOCUMENTS || "false").toLowerCase() === "true",
+  });
+
+  if (!result.ok) {
+    const error = new Error(
+      `You cannot take jobs until these are fixed: ${result.problems.join("; ")}`
+    );
+    error.status = 403;
+    error.code = "DRIVER_COMPLIANCE_REQUIRED";
+    error.problems = result.problems;
     throw error;
   }
   return profile;
@@ -89,5 +138,6 @@ module.exports = {
   isVerifiedStatus,
   getDriverProfileForUser,
   assertDriverVerified,
+  assertDriverCompliant,
   applyDriverVerificationStatus,
 };

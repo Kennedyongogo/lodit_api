@@ -35,6 +35,9 @@ const TrackingEvent = require("./trackingEvent")(sequelize);
 const Review = require("./review")(sequelize);
 const Notification = require("./notification")(sequelize);
 const AuditLog = require("./auditLog")(sequelize);
+const JobOffer = require("./jobOffer")(sequelize);
+const Invoice = require("./invoice")(sequelize);
+const Dispute = require("./dispute")(sequelize);
 
 const models = {
   sequelize,
@@ -69,6 +72,9 @@ const models = {
   Review,
   Notification,
   AuditLog,
+  JobOffer,
+  Invoice,
+  Dispute,
 };
 
 const setupAssociations = () => {
@@ -171,10 +177,21 @@ const setupAssociations = () => {
   Review.belongsTo(Transporter, { foreignKey: "reviewee_transporter_id", as: "reviewee_transporter" });
   Review.belongsTo(User, { foreignKey: "reviewee_driver_user_id", as: "reviewee_driver" });
 
+  Booking.hasMany(JobOffer, { foreignKey: "booking_id", as: "job_offers" });
+  JobOffer.belongsTo(Booking, { foreignKey: "booking_id", as: "booking" });
+  User.hasMany(JobOffer, { foreignKey: "driver_user_id", as: "job_offers" });
+  JobOffer.belongsTo(User, { foreignKey: "driver_user_id", as: "driver" });
+
   User.hasMany(Notification, { foreignKey: "user_id", as: "notifications" });
   Notification.belongsTo(User, { foreignKey: "user_id", as: "user" });
   User.hasMany(AuditLog, { foreignKey: "actor_user_id", as: "audit_logs" });
   AuditLog.belongsTo(User, { foreignKey: "actor_user_id", as: "actor" });
+
+  Booking.hasMany(Invoice, { foreignKey: "booking_id", as: "invoices" });
+  Invoice.belongsTo(Booking, { foreignKey: "booking_id", as: "booking" });
+  Booking.hasMany(Dispute, { foreignKey: "booking_id", as: "disputes" });
+  Dispute.belongsTo(Booking, { foreignKey: "booking_id", as: "booking" });
+  Delivery.hasMany(Dispute, { foreignKey: "delivery_id", as: "disputes" });
 };
 
 const initializeModels = async () => {
@@ -210,6 +227,9 @@ const initializeModels = async () => {
     Review,
     Notification,
     AuditLog,
+    JobOffer,
+    Invoice,
+    Dispute,
   ];
 
   const shouldSync = String(process.env.DB_SYNC || "").toLowerCase() === "true";

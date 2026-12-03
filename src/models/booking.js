@@ -21,6 +21,10 @@ module.exports = (sequelize) => {
       currency: { type: DataTypes.STRING(3), allowNull: false, defaultValue: "KES" },
       cancelled_by: { type: DataTypes.UUID, allowNull: true },
       cancellation_reason: { type: DataTypes.STRING(255), allowNull: true },
+      /** Optional cargo insurance bought at checkout; premium is included in total_amount. */
+      insurance_selected: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+      insured_value: { type: DataTypes.DECIMAL(12, 2), allowNull: true },
+      insurance_premium: { type: DataTypes.DECIMAL(12, 2), allowNull: true },
     },
     {
       tableName: "bookings",

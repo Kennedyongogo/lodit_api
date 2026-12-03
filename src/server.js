@@ -4,6 +4,7 @@ const config = require("./config/config");
 const { testConnections } = require("./config/database");
 const { connectRedis, closeRedis } = require("./services/redisClient");
 const { ensureLogisticsSchema } = require("./services/ensureSchema");
+const { initRealtime } = require("./services/realtime");
 
 const PORT = process.env.PORT || 4000;
 
@@ -17,6 +18,7 @@ async function createServer() {
     await connectRedis();
 
     const server = http.createServer(app);
+    initRealtime(server);
     server.listen(PORT, () => {
       console.log(`Worker ${process.pid} listening on port ${PORT}`);
       console.log(`Environment: ${process.env.NODE_ENV}`);

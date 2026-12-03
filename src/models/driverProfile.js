@@ -24,6 +24,11 @@ module.exports = (sequelize) => {
         allowNull: true,
       },
       is_active: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
+      /** Average of customer ratings (1-5), updated when a review is saved. */
+      rating_avg: { type: DataTypes.DECIMAL(3, 2), allowNull: true },
+      rating_count: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+      /** Goods-carrier licence expiry (required by the driver compliance check). */
+      goods_license_expires_at: { type: DataTypes.DATEONLY, allowNull: true },
     },
     {
       tableName: "driver_profiles",
