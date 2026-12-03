@@ -19,6 +19,7 @@ const goodsRoutes = require("./routes/goodsRoutes");
 const jobsRoutes = require("./routes/jobsRoutes");
 const deliveriesRoutes = require("./routes/deliveriesRoutes");
 const adminRoutes = require("./routes/adminRoutes");
+const chatRoutes = require("./routes/chatRoutes");
 const { mpesaRouter, paymentsRouter } = require("./routes/paymentsRoutes");
 const {
   invoicesRouter,
@@ -61,6 +62,7 @@ app.use("/api/reviews", reviewsRouter);
 app.use("/api/privacy", privacyRouter);
 app.use("/api/ussd", ussdRouter);
 app.use("/api/admin", adminRoutes);
+app.use("/api/chat", chatRoutes);
 
 const appInitialized = (async () => {
   setupAssociations();

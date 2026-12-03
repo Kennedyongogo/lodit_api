@@ -38,6 +38,10 @@ const AuditLog = require("./auditLog")(sequelize);
 const JobOffer = require("./jobOffer")(sequelize);
 const Invoice = require("./invoice")(sequelize);
 const Dispute = require("./dispute")(sequelize);
+const ChatConversation = require("./chatConversation")(sequelize);
+const ChatMessage = require("./chatMessage")(sequelize);
+const SupportTicket = require("./supportTicket")(sequelize);
+const KnowledgeArticle = require("./knowledgeArticle")(sequelize);
 
 const models = {
   sequelize,
@@ -75,6 +79,10 @@ const models = {
   JobOffer,
   Invoice,
   Dispute,
+  ChatConversation,
+  ChatMessage,
+  SupportTicket,
+  KnowledgeArticle,
 };
 
 const setupAssociations = () => {
@@ -192,6 +200,16 @@ const setupAssociations = () => {
   Booking.hasMany(Dispute, { foreignKey: "booking_id", as: "disputes" });
   Dispute.belongsTo(Booking, { foreignKey: "booking_id", as: "booking" });
   Delivery.hasMany(Dispute, { foreignKey: "delivery_id", as: "disputes" });
+
+  User.hasMany(ChatConversation, { foreignKey: "user_id", as: "chat_conversations" });
+  ChatConversation.belongsTo(User, { foreignKey: "user_id", as: "user" });
+  ChatConversation.belongsTo(User, { foreignKey: "assigned_admin_id", as: "assigned_admin" });
+  ChatConversation.hasMany(ChatMessage, { foreignKey: "conversation_id", as: "messages" });
+  ChatMessage.belongsTo(ChatConversation, { foreignKey: "conversation_id", as: "conversation" });
+  ChatConversation.hasMany(SupportTicket, { foreignKey: "conversation_id", as: "tickets" });
+  SupportTicket.belongsTo(ChatConversation, { foreignKey: "conversation_id", as: "conversation" });
+  SupportTicket.belongsTo(User, { foreignKey: "user_id", as: "requester" });
+  SupportTicket.belongsTo(Booking, { foreignKey: "booking_id", as: "booking" });
 };
 
 const initializeModels = async () => {
@@ -230,6 +248,10 @@ const initializeModels = async () => {
     JobOffer,
     Invoice,
     Dispute,
+    ChatConversation,
+    ChatMessage,
+    SupportTicket,
+    KnowledgeArticle,
   ];
 
   const shouldSync = String(process.env.DB_SYNC || "").toLowerCase() === "true";

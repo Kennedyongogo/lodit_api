@@ -2,6 +2,7 @@ const {
   DriverProfile,
   Transporter,
   Vehicle,
+  VehicleDocument,
   Booking,
   Delivery,
   JobOffer,
@@ -135,16 +136,24 @@ exports.getDriverMyStats = async (req, res, next) => {
 
     const complianceWarnings = [];
     if (profile) {
-      const w1 = expiryWarning("Driver licence", profile.license_expires_at);
+      const w1 = expiryWarning("Driver licence", profile.license_expiry_date);
       const w2 = expiryWarning("Goods licence", profile.goods_license_expires_at);
       if (w1) complianceWarnings.push(w1);
       if (w2) complianceWarnings.push(w2);
     }
-    for (const v of vehicles) {
-      const w3 = expiryWarning(`NTSA inspection (${v.registration_number})`, v.ntsa_inspection_expires_at);
-      const w4 = expiryWarning(`Vehicle insurance (${v.registration_number})`, v.insurance_expires_at);
-      if (w3) complianceWarnings.push(w3);
-      if (w4) complianceWarnings.push(w4);
+    const plateById = new Map(vehicles.map((v) => [v.id, v.registration_number]));
+    const vehicleDocs = vehicles.length
+      ? await VehicleDocument.findAll({
+          where: {
+            vehicle_id: vehicles.map((v) => v.id),
+            document_type: ["insurance", "inspection"],
+          },
+        })
+      : [];
+    for (const doc of vehicleDocs) {
+      const name = doc.document_type === "inspection" ? "NTSA inspection" : "Vehicle insurance";
+      const w = expiryWarning(`${name} (${plateById.get(doc.vehicle_id)})`, doc.expires_at);
+      if (w) complianceWarnings.push(w);
     }
 
     const recentDeliveries = deliveries.slice(0, 6).map((d) => ({
