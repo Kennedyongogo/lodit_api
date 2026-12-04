@@ -261,15 +261,16 @@ exports.getOperationsOverview = async (req, res, next) => {
       dayMap.set(key, row);
     }
     for (const b of bookings) {
-      if (!b.created_at) continue;
-      const row = dayMap.get(dayKey(b.created_at));
+      const createdAt = b.created_at || b.createdAt;
+      if (!createdAt) continue;
+      const row = dayMap.get(dayKey(createdAt));
       if (row) {
         row.bookings += 1;
         if (b.status !== "cancelled") row.revenue = round2(row.revenue + num(b.total_amount));
       }
     }
     for (const p of paidPayments) {
-      const ts = p.paid_at || p.created_at;
+      const ts = p.paid_at || p.created_at || p.createdAt;
       if (!ts) continue;
       const row = dayMap.get(dayKey(ts));
       if (row) row.paid = round2(row.paid + num(p.amount));

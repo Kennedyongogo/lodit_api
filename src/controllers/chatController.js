@@ -157,6 +157,110 @@ async function getOrCreateGuestConversation(tokenHash) {
   return conversation;
 }
 
+// "Speak to Lewis" style requests. Starts the inquiry flow instead of escalating straight away.
+const HUMAN_REQUEST_RE =
+  /\b(speak|talk|chat)\s+(to|with)\s+(lewis|an?\s+(human|agent|person|support\s+agent)|human|someone|support)\b/i;
+
+function awaitingOf(conversation) {
+  return (conversation.context || {}).awaiting || null;
+}
+
+/** Asks the visitor to type their inquiry. The next message becomes the ticket. */
+async function startInquiry(conversation, now, pending = null) {
+  await conversation.update({
+    last_message_at: now,
+    context: { awaiting: "inquiry", pending: pending || (conversation.context || {}).pending || null, misses: 0 },
+  });
+  return ChatMessage.create({
+    conversation_id: conversation.id,
+    sender_type: "bot",
+    content: "Sure, I'll lodge your inquiry with Lewis. Please type your message below and I'll pass it straight to him.",
+    metadata: { intent: "inquiry_request", quick_replies: [] },
+  });
+}
+
+/** Turns the typed inquiry into a support ticket, then offers optional contact details. */
+async function completeInquiry({ conversation, user, content, now }) {
+  const pending = (conversation.context || {}).pending || {
+    category: "general",
+    priority: "normal",
+    summary: "Visitor enquiry",
+  };
+  const text = String(content).trim();
+  const ticket = await SupportTicket.create({
+    ticket_number: makeTicketNumber(),
+    conversation_id: conversation.id,
+    user_id: user ? user.id : null,
+    booking_id: await bookingIdForText(text, user ? user.id : null),
+    category: pending.category || "general",
+    priority: pending.priority || "normal",
+    status: "open",
+    summary: `${pending.summary || "Inquiry"}: ${text}`.slice(0, 1000),
+  });
+  await conversation.update({
+    status: "waiting_for_human",
+    subject: text.slice(0, 160),
+    last_message_at: now,
+    context: { awaiting: "contact_optional", ticket: ticket.ticket_number },
+  });
+  const bot = await ChatMessage.create({
+    conversation_id: conversation.id,
+    sender_type: "bot",
+    content: `Thank you. Your inquiry is with Lewis and your ticket is ${ticket.ticket_number}. Would you like to leave your name and phone number so he can follow up? For example: Jane Wanjiku, 0712 345 678. This is optional. You can also just send a message to skip.`,
+    metadata: { intent: "contact_optional", quick_replies: [] },
+  });
+  const system = await ChatMessage.create({
+    conversation_id: conversation.id,
+    sender_type: "system",
+    content: `Escalated to support · ${ticket.ticket_number} · ${ticket.priority} priority`,
+    metadata: { ticket_number: ticket.ticket_number },
+  });
+  return [bot, system];
+}
+
+/** Handles the optional name and number after an inquiry. Any other message is just a note for Lewis. */
+async function handleOptionalContact({ conversation, content, now }) {
+  const ctx = conversation.context || {};
+  const contact = parseContact(content);
+  const nextContext = { ...ctx, awaiting: null };
+
+  if (!contact) {
+    await conversation.update({ last_message_at: now, context: nextContext });
+    const bot = await ChatMessage.create({
+      conversation_id: conversation.id,
+      sender_type: "bot",
+      content: "No problem. Lewis will see your message here and reply shortly.",
+      metadata: { intent: "contact_skipped", quick_replies: [] },
+    });
+    return [bot];
+  }
+
+  nextContext.contact = contact;
+  const updates = { last_message_at: now, context: nextContext };
+  if (!conversation.user_id) {
+    updates.guest_name = contact.name;
+    updates.guest_phone = contact.phone;
+  }
+  await conversation.update(updates);
+
+  if (ctx.ticket) {
+    const ticket = await SupportTicket.findOne({ where: { ticket_number: ctx.ticket } });
+    if (ticket) {
+      await ticket.update({
+        summary: `${ticket.summary || "Inquiry"} (contact: ${contact.name}, ${contact.phone})`.slice(0, 1000),
+      });
+    }
+  }
+
+  const bot = await ChatMessage.create({
+    conversation_id: conversation.id,
+    sender_type: "bot",
+    content: `Thanks, ${contact.name.split(" ")[0]}. I've added your details to ticket ${ctx.ticket || ""}. Lewis will reply here or contact you on ${contact.phone}.`,
+    metadata: { intent: "contact_saved", quick_replies: [] },
+  });
+  return [bot];
+}
+
 /**
  * Core message pipeline shared by members and guests.
  * Returns the saved messages and the (possibly updated) conversation.
@@ -174,6 +278,12 @@ async function processIncoming({ conversation, role, user, content }) {
   });
   created.push(userMessage);
 
+  // Visitor is answering the optional name/number question after an inquiry.
+  if (conversation.status === "waiting_for_human" && awaitingOf(conversation) === "contact_optional") {
+    created.push(...(await handleOptionalContact({ conversation, content, now })));
+    return { conversation, created };
+  }
+
   // A human owns this thread. The bot stays silent until the agent returns it.
   if (conversation.status === "waiting_for_human" || conversation.status === "human_active") {
     await conversation.update({ last_message_at: now });
@@ -184,60 +294,17 @@ async function processIncoming({ conversation, role, user, content }) {
     await conversation.update({ status: "bot_active", assigned_admin_id: null });
   }
 
-  // Guests must share a name and phone before a person can be brought in.
-  if (isGuest && (conversation.context || {}).awaiting === "contact") {
-    const contact = parseContact(content);
-    if (!contact) {
-      const bot = await ChatMessage.create({
-        conversation_id: conversation.id,
-        sender_type: "bot",
-        content: "Thanks. To pass this to our team, please send your name and phone number, for example: Jane Wanjiku, 0712 345 678.",
-        metadata: { intent: "contact_request", quick_replies: [] },
-      });
-      created.push(bot);
-      await conversation.update({ last_message_at: now });
-      return { conversation, created };
-    }
+  // A short "Speak to Lewis" (even while already waiting for the inquiry) asks for the inquiry again.
+  const askingForLewis = HUMAN_REQUEST_RE.test(content) && content.trim().length <= 40;
+  if (askingForLewis) {
+    created.push(await startInquiry(conversation, now));
+    return { conversation, created };
+  }
 
-    await conversation.update({ guest_name: contact.name, guest_phone: contact.phone });
-    const pending = (conversation.context || {}).pending || {
-      category: "general",
-      priority: "normal",
-      reason: "Visitor enquiry",
-      summary: "Visitor enquiry",
-    };
-    const ticket = await SupportTicket.create({
-      ticket_number: makeTicketNumber(),
-      conversation_id: conversation.id,
-      user_id: null,
-      booking_id: null,
-      category: pending.category,
-      priority: pending.priority,
-      status: "open",
-      summary: `${pending.summary} (visitor: ${contact.name}, ${contact.phone})`,
-    });
-    created.push(
-      await ChatMessage.create({
-        conversation_id: conversation.id,
-        sender_type: "bot",
-        content: `Thank you, ${contact.name.split(" ")[0]}. I've passed your enquiry to our support team. Your ticket is ${ticket.ticket_number}. An agent will reply here or contact you on ${contact.phone}.`,
-        metadata: { intent: "escalated", quick_replies: [] },
-      })
-    );
-    created.push(
-      await ChatMessage.create({
-        conversation_id: conversation.id,
-        sender_type: "system",
-        content: `Escalated to support · ${ticket.ticket_number} · ${ticket.priority} priority`,
-        metadata: { ticket_number: ticket.ticket_number },
-      })
-    );
-    await conversation.update({
-      status: "waiting_for_human",
-      subject: String(pending.summary).slice(0, 160),
-      last_message_at: now,
-      context: {},
-    });
+  // Any other message after "Speak to Lewis" is the inquiry itself.
+  const awaiting = awaitingOf(conversation);
+  if (awaiting === "inquiry" || awaiting === "contact") {
+    created.push(...(await completeInquiry({ conversation, user, content, now })));
     return { conversation, created };
   }
 
@@ -248,19 +315,9 @@ async function processIncoming({ conversation, role, user, content }) {
     context: conversation.context || {},
   });
 
-  // Guest escalation: ask for contact details first, then open the ticket.
-  if (result.escalate && isGuest && !conversation.guest_phone) {
-    const bot = await ChatMessage.create({
-      conversation_id: conversation.id,
-      sender_type: "bot",
-      content: "I'll connect you with our support team. Please share your name and phone number so an agent can reach you, for example: Jane Wanjiku, 0712 345 678.",
-      metadata: { intent: "contact_request", quick_replies: [] },
-    });
-    created.push(bot);
-    await conversation.update({
-      last_message_at: now,
-      context: { awaiting: "contact", pending: result.escalate, misses: 0 },
-    });
+  // Guest escalation: ask for the inquiry first, then open the ticket.
+  if (result.escalate && isGuest) {
+    created.push(await startInquiry(conversation, now, result.escalate));
     return { conversation, created };
   }
 
