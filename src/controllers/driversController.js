@@ -12,7 +12,17 @@ const {
 const {
   VERIFICATION_STATUSES,
   applyDriverVerificationStatus,
+  markDriverForReReview,
 } = require("../services/driverVerification");
+const { cacheRead, cacheWrite, bustDriverPublicCaches } = require("../middleware/cache");
+const {
+  ensureVehicleCatalogSeeded,
+  ensureVehicleTypesReady,
+} = require("../services/vehicleCatalogService");
+
+function bustDriverSetupBootstrapCache(userId) {
+  return bustDriverPublicCaches(userId);
+}
 
 /**
  * Deep nested includes (user -> transporters -> vehicles -> cost_profile) truncate
@@ -64,30 +74,95 @@ async function attachVehicleCostProfiles(userOrUsers) {
   return userOrUsers;
 }
 
-async function loadDriverBundle(userId) {
+async function loadDriverBundle(userId, { lean = false } = {}) {
+  const vehicleTypeInclude = {
+    model: VehicleType,
+    as: "vehicle_type",
+  };
+  const documentInclude = {
+    model: VehicleDocument,
+    as: "documents",
+  };
+  const vehicleInclude = {
+    model: Vehicle,
+    as: "vehicles",
+    include: [vehicleTypeInclude, documentInclude],
+  };
+  const transporterInclude = {
+    model: Transporter,
+    as: "transporter",
+  };
+  const ownedTransporterInclude = {
+    model: Transporter,
+    as: "owned_transporters",
+    include: [vehicleInclude],
+  };
+
+  if (lean) {
+    vehicleTypeInclude.attributes = ["id", "code", "name"];
+    documentInclude.attributes = [
+      "id",
+      "document_type",
+      "document_url",
+      "expires_at",
+      "document_number",
+    ];
+    vehicleInclude.attributes = [
+      "id",
+      "transporter_id",
+      "vehicle_type_id",
+      "registration_number",
+      "make",
+      "model",
+      "year",
+      "color",
+      "fuel_type",
+      "payload_kg",
+      "cargo_volume_m3",
+      "image_url",
+      "verification_status",
+      "is_active",
+    ];
+    transporterInclude.attributes = [
+      "id",
+      "legal_name",
+      "display_name",
+      "registration_number",
+      "tax_pin",
+      "type",
+    ];
+    ownedTransporterInclude.attributes = [
+      "id",
+      "legal_name",
+      "display_name",
+      "registration_number",
+      "tax_pin",
+      "type",
+      "owner_user_id",
+    ];
+  }
+
   const bundle = await User.findByPk(userId, {
-    attributes: { exclude: ["password_hash"] },
+    attributes: lean
+      ? [
+          "id",
+          "full_name",
+          "email",
+          "phone",
+          "role",
+          "whatsapp_phone",
+          "kra_pin",
+          "national_id_number",
+          "profile_image_url",
+        ]
+      : { exclude: ["password_hash"] },
     include: [
       {
         model: DriverProfile,
         as: "driver_profile",
-        include: [{ model: Transporter, as: "transporter" }],
+        include: [transporterInclude],
       },
-      {
-        model: Transporter,
-        as: "owned_transporters",
-        include: [
-          {
-            model: Vehicle,
-            as: "vehicles",
-            include: [
-              { model: VehicleType, as: "vehicle_type" },
-              // cost_profile loaded separately — see attachVehicleCostProfiles
-              { model: VehicleDocument, as: "documents" },
-            ],
-          },
-        ],
-      },
+      ownedTransporterInclude,
     ],
   });
 
@@ -97,6 +172,7 @@ async function loadDriverBundle(userId) {
 
 exports.loadDriverBundle = loadDriverBundle;
 exports.attachVehicleCostProfiles = attachVehicleCostProfiles;
+exports.setupSummary = setupSummary;
 
 function vehicleCostProfile(vehicle) {
   if (!vehicle) return null;
@@ -261,6 +337,7 @@ exports.onboardDriver = async (req, res, next) => {
     );
 
     await transaction.commit();
+    await bustDriverSetupBootstrapCache(user.id);
 
     const bundle = await loadDriverBundle(user.id);
     return res.status(201).json({
@@ -293,6 +370,110 @@ exports.getMyDriverProfile = async (req, res, next) => {
       success: true,
       data: bundle,
       setup: setupSummary(bundle),
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+/**
+ * GET /api/drivers/setup-bootstrap
+ * One first-load payload for driver setup: vehicle types + catalog makes +
+ * driver/setup state. Catalog is shared-cached; driver slice is per-user.
+ */
+exports.getSetupBootstrap = async (req, res, next) => {
+  try {
+    const catalogKey = "setup-bootstrap:catalog";
+    const driverKey = `setup-bootstrap:driver:${req.userId}`;
+
+    // Read both cache slices in parallel (remote Redis/DB latency stacks otherwise).
+    let [catalog, driverPayload] = await Promise.all([
+      cacheRead(catalogKey),
+      cacheRead(driverKey),
+    ]);
+
+    const fillCatalog = async () => {
+      // Prefer a fast types query; only sync/seed tables if none exist.
+      let vehicleTypes = await VehicleType.findAll({
+        where: { is_active: true },
+        attributes: ["id", "code", "name", "min_payload_kg", "max_payload_kg"],
+        order: [["name", "ASC"]],
+      });
+      if (!vehicleTypes.length) {
+        await ensureVehicleTypesReady();
+        vehicleTypes = await VehicleType.findAll({
+          where: { is_active: true },
+          attributes: ["id", "code", "name", "min_payload_kg", "max_payload_kg"],
+          order: [["name", "ASC"]],
+        });
+      }
+      // Kick catalog seed in background — never block bootstrap on it.
+      void ensureVehicleCatalogSeeded({ force: false }).catch(() => {});
+
+      const next = {
+        vehicle_types: vehicleTypes.map((row) =>
+          typeof row.toJSON === "function" ? row.toJSON() : row
+        ),
+        makes: [],
+      };
+      await cacheWrite(catalogKey, next, 300);
+      return next;
+    };
+
+    const fillDriver = async () => {
+      const bundle = await loadDriverBundle(req.userId, { lean: true });
+      let next;
+      if (!bundle?.driver_profile) {
+        next = {
+          onboarding_required: true,
+          driver: null,
+          setup: null,
+        };
+      } else {
+        const plain =
+          typeof bundle.toJSON === "function" ? bundle.toJSON() : bundle;
+        next = {
+          onboarding_required: false,
+          driver: plain,
+          setup: setupSummary(bundle),
+        };
+      }
+      await cacheWrite(driverKey, next, 45);
+      return next;
+    };
+
+    const work = [];
+    if (!catalog) {
+      work.push(
+        fillCatalog().then((value) => {
+          catalog = value;
+          res.setHeader("X-Cache-Catalog", "MISS");
+        })
+      );
+    } else {
+      res.setHeader("X-Cache-Catalog", "HIT");
+    }
+    if (!driverPayload) {
+      work.push(
+        fillDriver().then((value) => {
+          driverPayload = value;
+          res.setHeader("X-Cache-Driver", "MISS");
+        })
+      );
+    } else {
+      res.setHeader("X-Cache-Driver", "HIT");
+    }
+    if (work.length) await Promise.all(work);
+
+    return res.json({
+      success: true,
+      data: {
+        vehicle_types: catalog.vehicle_types || [],
+        catalog: { makes: catalog.makes || [] },
+        driver: driverPayload.driver,
+        setup: driverPayload.setup,
+        onboarding_required: Boolean(driverPayload.onboarding_required),
+      },
     });
   } catch (error) {
     return next(error);
@@ -423,6 +604,7 @@ exports.updateDriverVerification = async (req, res, next) => {
       });
     }
 
+    await bustDriverSetupBootstrapCache(user.id);
     const bundle = await loadDriverBundle(user.id);
 
     return res.json({
@@ -510,7 +692,6 @@ exports.updateMyDriverProfile = async (req, res, next) => {
         return res.status(409).json({ success: false, message: "license_number already in use" });
       }
       updates.license_number = String(req.body.license_number).trim();
-      updates.verification_status = "pending";
     }
 
     const userUpdates = {};
@@ -532,6 +713,8 @@ exports.updateMyDriverProfile = async (req, res, next) => {
         updates.id_number = national ? String(national).trim() : null;
       }
     }
+
+    let materialChange = Object.keys(updates).length > 0 || Object.keys(userUpdates).length > 0;
 
     if (Object.keys(userUpdates).length) {
       await user.update(userUpdates, { transaction });
@@ -562,19 +745,34 @@ exports.updateMyDriverProfile = async (req, res, next) => {
             : null;
         }
         if (Object.keys(transporterUpdates).length) {
+          materialChange = true;
           await transporter.update(transporterUpdates, { transaction });
         }
       }
     }
 
-    await profile.update(updates, { transaction });
+    if (Object.keys(updates).length) {
+      await profile.update(updates, { transaction });
+    }
+
+    let reviewRequired = false;
+    if (materialChange) {
+      const reReview = await markDriverForReReview(req.userId, { transaction });
+      reviewRequired = Boolean(reReview.changed);
+    }
+
     await transaction.commit();
+    await bustDriverSetupBootstrapCache(req.userId);
 
     const bundle = await loadDriverBundle(req.userId);
     return res.json({
       success: true,
       data: bundle,
       setup: setupSummary(bundle),
+      review_required: reviewRequired,
+      message: reviewRequired
+        ? "Profile updated. Your account is pending admin review again before you can receive jobs."
+        : undefined,
     });
   } catch (error) {
     await transaction.rollback();

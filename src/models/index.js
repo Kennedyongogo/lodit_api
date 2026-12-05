@@ -10,6 +10,9 @@ const VehicleType = require("./vehicleType")(sequelize);
 const Vehicle = require("./vehicle")(sequelize);
 const VehicleDocument = require("./vehicleDocument")(sequelize);
 const VehicleAvailability = require("./vehicleAvailability")(sequelize);
+const VehicleMake = require("./vehicleMake")(sequelize);
+const VehicleModelCatalog = require("./vehicleModelCatalog")(sequelize);
+const VehicleModelSpec = require("./vehicleModelSpec")(sequelize);
 
 const TransportRequest = require("./transportRequest")(sequelize);
 const CargoItem = require("./cargoItem")(sequelize);
@@ -54,6 +57,9 @@ const models = {
   Vehicle,
   VehicleDocument,
   VehicleAvailability,
+  VehicleMake,
+  VehicleModelCatalog,
+  VehicleModelSpec,
   TransportRequest,
   CargoItem,
   CargoImage,
@@ -110,6 +116,12 @@ const setupAssociations = () => {
   VehicleAvailability.belongsTo(Vehicle, { foreignKey: "vehicle_id", as: "vehicle" });
   Vehicle.hasOne(VehicleCostProfile, { foreignKey: "vehicle_id", as: "cost_profile" });
   VehicleCostProfile.belongsTo(Vehicle, { foreignKey: "vehicle_id", as: "vehicle" });
+
+  // Catalog for driver autofill (make → model → year specs)
+  VehicleMake.hasMany(VehicleModelCatalog, { foreignKey: "make_id", as: "models" });
+  VehicleModelCatalog.belongsTo(VehicleMake, { foreignKey: "make_id", as: "make" });
+  VehicleModelCatalog.hasMany(VehicleModelSpec, { foreignKey: "model_id", as: "specs" });
+  VehicleModelSpec.belongsTo(VehicleModelCatalog, { foreignKey: "model_id", as: "model" });
 
   User.hasMany(TransportRequest, { foreignKey: "customer_id", as: "transport_requests" });
   TransportRequest.belongsTo(User, { foreignKey: "customer_id", as: "customer" });
@@ -220,6 +232,9 @@ const initializeModels = async () => {
     TransporterMember,
     DriverProfile,
     VehicleType,
+    VehicleMake,
+    VehicleModelCatalog,
+    VehicleModelSpec,
     Vehicle,
     VehicleDocument,
     VehicleAvailability,

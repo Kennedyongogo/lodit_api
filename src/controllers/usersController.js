@@ -3,6 +3,8 @@ const path = require("path");
 const bcrypt = require("bcryptjs");
 const { User, DriverProfile, Transporter } = require("../models");
 const { publicUploadPath, uploadsRoot } = require("../middleware/upload");
+const { markDriverForReReview } = require("../services/driverVerification");
+const { bustDriverPublicCaches } = require("../middleware/cache");
 
 const VALID_ROLES = ["admin", "customer", "driver"];
 
@@ -406,9 +408,19 @@ exports.uploadMyProfileImage = async (req, res, next) => {
     await user.update({ profile_image_url: imageUrl });
     if (previous && previous !== imageUrl) removeLocalUpload(previous);
 
+    let reviewRequired = false;
+    if (user.role === "driver") {
+      const result = await markDriverForReReview(req.userId);
+      reviewRequired = Boolean(result.changed);
+      await bustDriverPublicCaches(req.userId);
+    }
+
     return res.json({
       success: true,
-      message: "Profile image updated",
+      message: reviewRequired
+        ? "Profile image updated. Your account is pending admin review again before you can receive jobs."
+        : "Profile image updated",
+      review_required: reviewRequired,
       data: {
         id: user.id,
         profile_image_url: user.profile_image_url,
@@ -430,9 +442,19 @@ exports.deleteMyProfileImage = async (req, res, next) => {
     await user.update({ profile_image_url: null });
     removeLocalUpload(previous);
 
+    let reviewRequired = false;
+    if (user.role === "driver") {
+      const result = await markDriverForReReview(req.userId);
+      reviewRequired = Boolean(result.changed);
+      await bustDriverPublicCaches(req.userId);
+    }
+
     return res.json({
       success: true,
-      message: "Profile image removed",
+      message: reviewRequired
+        ? "Profile image removed. Your account is pending admin review again before you can receive jobs."
+        : "Profile image removed",
+      review_required: reviewRequired,
       data: {
         id: user.id,
         profile_image_url: null,

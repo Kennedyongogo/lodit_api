@@ -1,6 +1,7 @@
 const express = require("express");
 const rateLimit = require("express-rate-limit");
 const { authenticateUser, authorizeRoles } = require("../middleware/auth");
+const { cacheGet } = require("../middleware/cache");
 const {
   getMyConversation,
   getUpdates,
@@ -36,12 +37,18 @@ const guestSendLimit = rateLimit({
 });
 
 // Guest (before login) assistant
-router.get("/guest/conversation", guestReadLimit, requireGuestToken, getGuestConversation);
+router.get("/guest/conversation", guestReadLimit, requireGuestToken, cacheGet(5), getGuestConversation);
 router.get("/guest/conversation/updates", guestReadLimit, requireGuestToken, getGuestUpdates);
 router.post("/guest/conversation/messages", guestSendLimit, requireGuestToken, sendGuestMessage);
 
 // Signed-in customer and driver assistant
-router.get("/conversation", authenticateUser, authorizeRoles(["customer", "driver"]), getMyConversation);
+router.get(
+  "/conversation",
+  authenticateUser,
+  authorizeRoles(["customer", "driver"]),
+  cacheGet(5),
+  getMyConversation
+);
 router.get("/conversation/updates", authenticateUser, authorizeRoles(["customer", "driver"]), getUpdates);
 router.post("/conversation/messages", authenticateUser, authorizeRoles(["customer", "driver"]), sendMessage);
 

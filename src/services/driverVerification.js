@@ -133,6 +133,26 @@ async function applyDriverVerificationStatus(profile, verificationStatus, { tran
   }
 }
 
+/**
+ * After a verified (or rejected) driver edits setup/account details, send them
+ * back to pending so an admin must re-approve before jobs are allowed again.
+ * No-op when already pending or no driver profile exists.
+ */
+async function markDriverForReReview(userId, { transaction } = {}) {
+  if (!userId) return { changed: false, profile: null };
+
+  const profile = await getDriverProfileForUser(userId, {
+    ...(transaction ? { transaction } : {}),
+  });
+  if (!profile) return { changed: false, profile: null };
+  if (profile.verification_status === "pending") {
+    return { changed: false, profile };
+  }
+
+  await applyDriverVerificationStatus(profile, "pending", { transaction });
+  return { changed: true, profile };
+}
+
 module.exports = {
   VERIFICATION_STATUSES,
   isVerifiedStatus,
@@ -140,4 +160,5 @@ module.exports = {
   assertDriverVerified,
   assertDriverCompliant,
   applyDriverVerificationStatus,
+  markDriverForReReview,
 };

@@ -11,10 +11,12 @@ const {
   Quote,
   PricingRule,
 } = require("../models");
+const crypto = require("crypto");
 const { estimateCargo } = require("../services/cargoEstimatorService");
 const { resolveTripDistance } = require("../services/geoService");
 const { matchVehiclesForRequest } = require("../services/vehicleMatchingService");
 const { publicUploadPath, uploadsRoot } = require("../middleware/upload");
+const { cacheRead, cacheWrite } = require("../middleware/cache");
 
 function createRequestNumber() {
   return `LR-${Date.now()}`;
@@ -457,6 +459,35 @@ exports.previewEstimate = async (req, res, next) => {
         ? Number(req.body.length_m)
         : null;
 
+    // Text-only estimates (no uploaded photos) are safe to cache briefly —
+    // the same cargo description should not re-run the estimator every keystroke.
+    const textOnly = files.length === 0;
+    const cacheKey = textOnly
+      ? `estimate-preview:${crypto
+          .createHash("sha1")
+          .update(
+            JSON.stringify({
+              itemName,
+              quantity,
+              declared,
+              diameterMm,
+              lengthM,
+              length_cm: req.body.length_cm || null,
+              width_cm: req.body.width_cm || null,
+              height_cm: req.body.height_cm || null,
+              density: req.body.density || null,
+            })
+          )
+          .digest("hex")}`
+      : null;
+    if (cacheKey) {
+      const cached = await cacheRead(cacheKey);
+      if (cached) {
+        res.setHeader("X-Cache", "HIT");
+        return res.json(cached);
+      }
+    }
+
     const perImage = [];
     if (files.length) {
       for (const file of files.slice(0, 8)) {
@@ -504,14 +535,19 @@ exports.previewEstimate = async (req, res, next) => {
       imageUrl: imageUrls[0] || null,
     });
 
-    return res.json({
+    const payload = {
       success: true,
       data: {
         ...publicEstimateView(result, imageEstimate),
         images_used: files.length || 0,
         image_urls: imageUrls,
       },
-    });
+    };
+    if (cacheKey) {
+      await cacheWrite(cacheKey, payload, 45);
+      res.setHeader("X-Cache", "MISS");
+    }
+    return res.json(payload);
   } catch (error) {
     return next(error);
   }

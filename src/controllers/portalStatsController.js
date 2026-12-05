@@ -1,7 +1,11 @@
+const { Op } = require("sequelize");
+const { sequelize } = require("../config/database");
 const {
+  User,
   DriverProfile,
   Transporter,
   Vehicle,
+  VehicleCostProfile,
   VehicleDocument,
   Booking,
   Delivery,
@@ -63,19 +67,23 @@ exports.getDriverMyStats = async (req, res, next) => {
     const startOfWeek = new Date(now - 7 * 86400 * 1000);
     const startOfMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
 
-    const [profile, transporter, deliveries, offers, reviews] = await Promise.all([
+    const [user, profile, transporter, deliveries, offers, reviews] = await Promise.all([
+      User.findByPk(driverId, { attributes: ["id", "profile_image_url"] }),
       DriverProfile.findOne({ where: { user_id: driverId } }),
       Transporter.findOne({ where: { owner_user_id: driverId } }),
       Delivery.findAll({
         where: { driver_user_id: driverId },
+        attributes: ["id", "booking_id", "status", "delivered_at", "updated_at", "created_at", "vehicle_id"],
         include: [
           {
             model: Booking,
             as: "booking",
+            attributes: ["id", "booking_number", "total_amount"],
             include: [
               {
                 model: Quote,
                 as: "quote",
+                attributes: ["id"],
                 include: [
                   {
                     model: TransportRequest,
@@ -89,13 +97,23 @@ exports.getDriverMyStats = async (req, res, next) => {
         ],
         order: [["created_at", "DESC"]],
       }),
-      JobOffer.findAll({ where: { driver_user_id: driverId } }),
-      Review.findAll({ where: { reviewee_driver_user_id: driverId } }),
+      JobOffer.findAll({
+        where: { driver_user_id: driverId },
+        attributes: ["id", "status"],
+      }),
+      Review.findAll({
+        where: { reviewee_driver_user_id: driverId },
+        attributes: ["id", "rating"],
+      }),
     ]);
 
     const vehicles = transporter
-      ? await Vehicle.findAll({ where: { transporter_id: transporter.id, is_active: true } })
+      ? await Vehicle.findAll({
+          where: { transporter_id: transporter.id, is_active: true },
+          attributes: ["id", "registration_number", "image_url"],
+        })
       : [];
+    const vehicleIds = vehicles.map((v) => v.id).filter(Boolean);
 
     const completed = deliveries.filter((d) => d.status === "delivered");
     const active = deliveries.filter((d) => ["assigned", "picked_up", "in_transit"].includes(d.status));
@@ -110,7 +128,9 @@ exports.getDriverMyStats = async (req, res, next) => {
 
     for (const d of completed) {
       const fare = num(d.booking?.total_amount);
-      const ts = new Date(d.delivered_at || d.updated_at || d.created_at);
+      const ts = new Date(
+        d.delivered_at || d.deliveredAt || d.updated_at || d.updatedAt || d.created_at || d.createdAt
+      );
       earningsAll += fare;
       if (ts >= startOfMonth) earningsMonth += fare;
       if (ts >= startOfWeek) earningsWeek += fare;
@@ -142,19 +162,56 @@ exports.getDriverMyStats = async (req, res, next) => {
       if (w2) complianceWarnings.push(w2);
     }
     const plateById = new Map(vehicles.map((v) => [v.id, v.registration_number]));
-    const vehicleDocs = vehicles.length
-      ? await VehicleDocument.findAll({
-          where: {
-            vehicle_id: vehicles.map((v) => v.id),
-            document_type: ["insurance", "inspection"],
-          },
-        })
-      : [];
+    const [vehicleDocs, costProfiles, anyVehicleDocs] = await Promise.all([
+      vehicleIds.length
+        ? VehicleDocument.findAll({
+            where: {
+              vehicle_id: vehicleIds,
+              document_type: ["insurance", "inspection"],
+            },
+          })
+        : Promise.resolve([]),
+      vehicleIds.length
+        ? VehicleCostProfile.findAll({
+            where: { vehicle_id: vehicleIds },
+            attributes: ["vehicle_id", "rate_per_km"],
+          })
+        : Promise.resolve([]),
+      vehicleIds.length
+        ? VehicleDocument.findAll({
+            where: { vehicle_id: vehicleIds },
+            attributes: ["id", "vehicle_id"],
+          })
+        : Promise.resolve([]),
+    ]);
     for (const doc of vehicleDocs) {
       const name = doc.document_type === "inspection" ? "NTSA inspection" : "Vehicle insurance";
       const w = expiryWarning(`${name} (${plateById.get(doc.vehicle_id)})`, doc.expires_at);
       if (w) complianceWarnings.push(w);
     }
+
+    const hasProfilePhoto = Boolean(user?.profile_image_url);
+    const hasVehicle = vehicles.length > 0;
+    const hasCostProfile = costProfiles.some((p) => p.rate_per_km != null);
+    const hasVehicleImage = vehicles.some((v) => Boolean(v.image_url));
+    const hasVehicleDocuments = anyVehicleDocs.length > 0;
+    const setupComplete =
+      Boolean(profile?.license_number) &&
+      hasProfilePhoto &&
+      hasVehicle &&
+      hasCostProfile &&
+      hasVehicleImage &&
+      hasVehicleDocuments;
+    const verificationStatus = profile?.verification_status || "pending";
+    const driverVerified = verificationStatus === "verified";
+    const awaitingAdminVerification = setupComplete && verificationStatus === "pending";
+    const nextAction = !setupComplete
+      ? "complete_setup"
+      : verificationStatus === "rejected"
+        ? "fix_setup"
+        : verificationStatus === "pending"
+          ? "await_verification"
+          : "ready_for_jobs";
 
     const recentDeliveries = deliveries.slice(0, 6).map((d) => ({
       id: d.id,
@@ -182,7 +239,21 @@ exports.getDriverMyStats = async (req, res, next) => {
           completion_rate_pct: completionRate,
           avg_rating: avgRating,
           review_count: reviews.length,
-          verification_status: profile?.verification_status || "pending",
+          verification_status: verificationStatus,
+        },
+        readiness: {
+          setup_complete: setupComplete,
+          verification_status: verificationStatus,
+          driver_verified: driverVerified,
+          awaiting_admin_verification: awaitingAdminVerification,
+          can_receive_jobs: driverVerified,
+          next_action: nextAction,
+          has_profile_photo: hasProfilePhoto,
+          has_license: Boolean(profile?.license_number),
+          has_vehicle: hasVehicle,
+          has_cost_profile: hasCostProfile,
+          has_vehicle_image: hasVehicleImage,
+          has_vehicle_documents: hasVehicleDocuments,
         },
         daily_trend: days,
         compliance_warnings: complianceWarnings,
@@ -203,32 +274,70 @@ exports.getCustomerMyStats = async (req, res, next) => {
     const customerId = req.user.id;
     const now = Date.now();
 
-    const bookings = await Booking.findAll({
-      where: { customer_id: customerId },
-      include: [
+    const since14 = new Date(now - 14 * 86400 * 1000);
+
+    const [bookings, reviews, trendRows] = await Promise.all([
+      Booking.findAll({
+        where: { customer_id: customerId },
+        attributes: [
+          "id",
+          "booking_number",
+          "status",
+          "total_amount",
+          "insurance_selected",
+          "insured_value",
+          "insurance_premium",
+          "created_at",
+        ],
+        include: [
+          {
+            model: Quote,
+            as: "quote",
+            attributes: ["id"],
+            include: [
+              {
+                model: TransportRequest,
+                as: "transport_request",
+                attributes: ["pickup_address_text", "delivery_address_text"],
+              },
+            ],
+          },
+        ],
+        order: [["created_at", "DESC"]],
+      }),
+      Review.findAll({
+        where: { reviewer_user_id: customerId },
+        attributes: ["id"],
+      }),
+      sequelize.query(
+        `SELECT DATE(created_at) AS day,
+                COUNT(*)::int AS count,
+                COALESCE(SUM(total_amount), 0)::float AS amount
+           FROM bookings
+          WHERE customer_id = :customerId
+            AND status <> 'cancelled'
+            AND created_at >= :since14
+          GROUP BY DATE(created_at)`,
         {
-          model: Quote,
-          as: "quote",
-          include: [
-            {
-              model: TransportRequest,
-              as: "transport_request",
-              attributes: ["pickup_address_text", "delivery_address_text"],
-            },
-          ],
-        },
-      ],
-      order: [["created_at", "DESC"]],
-    });
+          replacements: { customerId, since14 },
+          type: sequelize.QueryTypes.SELECT,
+        }
+      ),
+    ]);
 
     const bookingIds = bookings.map((b) => b.id);
-    const [payments, invoices, reviews] = bookingIds.length
+    const [payments, invoices] = bookingIds.length
       ? await Promise.all([
-          Payment.findAll({ where: { booking_id: bookingIds } }),
-          Invoice.findAll({ where: { booking_id: bookingIds } }),
-          Review.findAll({ where: { reviewer_user_id: customerId } }),
+          Payment.findAll({
+            where: { booking_id: { [Op.in]: bookingIds } },
+            attributes: ["id", "booking_id", "amount", "status"],
+          }),
+          Invoice.findAll({
+            where: { booking_id: { [Op.in]: bookingIds } },
+            attributes: ["id", "booking_id", "vat_amount"],
+          }),
         ])
-      : [[], [], []];
+      : [[], []];
 
     const paidBookingIds = new Set(payments.filter((p) => p.status === "paid").map((p) => p.booking_id));
     const activeBookings = bookings.filter((b) => ["pending_payment", "confirmed", "in_transit"].includes(b.status));
@@ -251,12 +360,15 @@ exports.getCustomerMyStats = async (req, res, next) => {
     );
 
     const { days, map: dayMap } = build14DaySeries(now);
-    for (const b of nonCancelled) {
-      if (!b.created_at) continue;
-      const row = dayMap.get(dayKey(b.created_at));
-      if (row) {
-        row.count += 1;
-        row.amount = round2(row.amount + num(b.total_amount));
+    for (const row of trendRows || []) {
+      const key =
+        row.day instanceof Date
+          ? row.day.toISOString().slice(0, 10)
+          : String(row.day).slice(0, 10);
+      const bucket = dayMap.get(key);
+      if (bucket) {
+        bucket.count = Number(row.count) || 0;
+        bucket.amount = round2(row.amount);
       }
     }
 
@@ -269,7 +381,7 @@ exports.getCustomerMyStats = async (req, res, next) => {
       total_amount: num(b.total_amount),
       pickup: b.quote?.transport_request?.pickup_address_text || "Pickup",
       dropoff: b.quote?.transport_request?.delivery_address_text || "Drop-off",
-      created_at: b.created_at,
+      created_at: b.created_at || b.createdAt,
     }));
 
     res.json({

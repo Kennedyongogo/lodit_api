@@ -11,10 +11,22 @@ const {
   TransporterMember,
 } = require("../models");
 const { publicUploadPath, uploadsRoot } = require("../middleware/upload");
+const { markDriverForReReview } = require("../services/driverVerification");
+const { bustDriverPublicCaches } = require("../middleware/cache");
 
 const DOCUMENT_TYPES = ["insurance", "inspection", "logbook", "road_license", "other"];
 
+async function afterDriverSetupMutation(userId) {
+  if (!userId) return { review_required: false };
+  const result = await markDriverForReReview(userId);
+  await bustDriverPublicCaches(userId);
+  return { review_required: Boolean(result.changed) };
+}
+
 const DEFAULT_VEHICLE_TYPES = [
+  { code: "boda_boda", name: "Boda boda", min_payload_kg: 5, max_payload_kg: 60 },
+  { code: "tuk_tuk", name: "Tuk-tuk", min_payload_kg: 50, max_payload_kg: 500 },
+  { code: "matatu", name: "Matatu (14-seater)", min_payload_kg: 200, max_payload_kg: 1000 },
   { code: "pickup", name: "Pickup", min_payload_kg: 500, max_payload_kg: 1500 },
   { code: "van", name: "Van", min_payload_kg: 800, max_payload_kg: 2500 },
   { code: "light_truck", name: "Light truck", min_payload_kg: 2000, max_payload_kg: 5000 },
@@ -46,21 +58,17 @@ async function resolveTransporterIdForUser(userId, requestedTransporterId) {
 
 exports.listVehicleTypes = async (_req, res, next) => {
   try {
-    let rows = await VehicleType.findAll({
+    for (const row of DEFAULT_VEHICLE_TYPES) {
+      await VehicleType.findOrCreate({
+        where: { code: row.code },
+        defaults: { ...row, is_active: true },
+      });
+    }
+
+    const rows = await VehicleType.findAll({
       where: { is_active: true },
       order: [["name", "ASC"]],
     });
-
-    if (!rows.length) {
-      await VehicleType.bulkCreate(
-        DEFAULT_VEHICLE_TYPES.map((row) => ({ ...row, is_active: true })),
-        { ignoreDuplicates: true }
-      );
-      rows = await VehicleType.findAll({
-        where: { is_active: true },
-        order: [["name", "ASC"]],
-      });
-    }
 
     return res.json({ success: true, data: rows });
   } catch (error) {
@@ -104,7 +112,18 @@ exports.upsertVehicleCostProfile = async (req, res, next) => {
       profile = await VehicleCostProfile.create({ vehicle_id: vehicle.id, ...payload });
     }
 
-    return res.json({ success: true, data: profile });
+    const { review_required } = isAdmin
+      ? { review_required: false }
+      : await afterDriverSetupMutation(req.userId);
+
+    return res.json({
+      success: true,
+      data: profile,
+      review_required,
+      message: review_required
+        ? "Cost profile saved. Your account is pending admin review again before you can receive jobs."
+        : undefined,
+    });
   } catch (error) {
     return next(error);
   }
@@ -163,7 +182,15 @@ exports.createVehicle = async (req, res, next) => {
       is_active: true,
     });
 
-    res.status(201).json({ success: true, data: vehicle });
+    const { review_required } = await afterDriverSetupMutation(req.userId);
+    res.status(201).json({
+      success: true,
+      data: vehicle,
+      review_required,
+      message: review_required
+        ? "Vehicle added. Your account is pending admin review again before you can receive jobs."
+        : undefined,
+    });
   } catch (error) {
     next(error);
   }
@@ -219,7 +246,18 @@ exports.updateVehicle = async (req, res, next) => {
     }
 
     await vehicle.update(updates);
-    return res.json({ success: true, data: vehicle });
+    const { review_required } =
+      !isAdmin && req.userId
+        ? await afterDriverSetupMutation(req.userId)
+        : { review_required: false };
+    return res.json({
+      success: true,
+      data: vehicle,
+      review_required,
+      message: review_required
+        ? "Vehicle updated. Your account is pending admin review again before you can receive jobs."
+        : undefined,
+    });
   } catch (error) {
     return next(error);
   }
@@ -282,7 +320,18 @@ exports.uploadVehicleImage = async (req, res, next) => {
     const imageUrl = publicUploadPath(req.file.path);
     await vehicle.update({ image_url: imageUrl });
     if (previous && previous !== imageUrl) removeLocalUpload(previous);
-    return res.json({ success: true, data: vehicle });
+    const { review_required } =
+      !isAdmin && req.userId
+        ? await afterDriverSetupMutation(req.userId)
+        : { review_required: false };
+    return res.json({
+      success: true,
+      data: vehicle,
+      review_required,
+      message: review_required
+        ? "Vehicle photo updated. Your account is pending admin review again before you can receive jobs."
+        : undefined,
+    });
   } catch (error) {
     return next(error);
   }
@@ -302,7 +351,18 @@ exports.deleteVehicleImage = async (req, res, next) => {
     const previous = vehicle.image_url;
     await vehicle.update({ image_url: null });
     removeLocalUpload(previous);
-    return res.json({ success: true, data: vehicle });
+    const { review_required } =
+      !isAdmin && req.userId
+        ? await afterDriverSetupMutation(req.userId)
+        : { review_required: false };
+    return res.json({
+      success: true,
+      data: vehicle,
+      review_required,
+      message: review_required
+        ? "Vehicle photo removed. Your account is pending admin review again before you can receive jobs."
+        : undefined,
+    });
   } catch (error) {
     return next(error);
   }
@@ -347,7 +407,18 @@ exports.addVehicleDocument = async (req, res, next) => {
       expires_at: req.body.expires_at || null,
       verification_status: "pending",
     });
-    res.status(201).json({ success: true, data: doc });
+    const { review_required } =
+      !isAdmin && req.userId
+        ? await afterDriverSetupMutation(req.userId)
+        : { review_required: false };
+    res.status(201).json({
+      success: true,
+      data: doc,
+      review_required,
+      message: review_required
+        ? "Document uploaded. Your account is pending admin review again before you can receive jobs."
+        : undefined,
+    });
   } catch (error) {
     next(error);
   }
