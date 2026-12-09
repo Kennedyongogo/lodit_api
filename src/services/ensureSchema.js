@@ -120,6 +120,7 @@ async function ensureLogisticsSchema() {
   const additiveColumns = [
     ["users", "privacy_consent_at", "TIMESTAMPTZ"],
     ["users", "deletion_requested_at", "TIMESTAMPTZ"],
+    ["users", "is_online", "BOOLEAN NOT NULL DEFAULT false"],
     ["transport_requests", "pickup_landmark", "VARCHAR(160)"],
     ["transport_requests", "delivery_landmark", "VARCHAR(160)"],
     ["bookings", "insurance_selected", "BOOLEAN NOT NULL DEFAULT false"],

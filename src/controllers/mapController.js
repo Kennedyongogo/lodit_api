@@ -102,12 +102,17 @@ exports.updateMyLocation = async (req, res, next) => {
     const user = await User.findByPk(req.userId);
     if (!user) return res.status(404).json({ success: false, message: "User not found" });
 
-    await user.update({
+    const updates = {
       last_latitude: latitude,
       last_longitude: longitude,
       last_location_at: new Date(),
       last_seen_at: new Date(),
-    });
+    };
+    // Fresh GPS while signed in keeps the driver online for matching.
+    if (user.role === "driver") {
+      updates.is_online = true;
+    }
+    await user.update(updates);
 
     if (user.role === "driver") {
       await syncDriverVehicleLocations(user.id, latitude, longitude);
@@ -143,11 +148,12 @@ exports.getMapPresence = async (req, res, next) => {
         account_status: "active",
         last_latitude: { [Op.ne]: null },
         last_longitude: { [Op.ne]: null },
-        last_location_at: { [Op.gte]: since },
+        [Op.or]: [{ is_online: true }, { last_location_at: { [Op.gte]: since } }],
       },
       attributes: [
         "id",
         "full_name",
+        "is_online",
         "phone",
         "role",
         "profile_image_url",
@@ -245,6 +251,7 @@ exports.getMapPresence = async (req, res, next) => {
             phone: driver.phone,
             role: driver.role,
             profile_image_url: driver.profile_image_url || null,
+            is_online: Boolean(driver.is_online),
             latitude: Number(driver.last_latitude),
             longitude: Number(driver.last_longitude),
             last_location_at: driver.last_location_at,

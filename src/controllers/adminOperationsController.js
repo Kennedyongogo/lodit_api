@@ -61,6 +61,7 @@ exports.getOperationsOverview = async (req, res, next) => {
           "role",
           "is_active",
           "account_status",
+          "is_online",
           "last_latitude",
           "last_longitude",
           "last_location_at",
@@ -138,7 +139,9 @@ exports.getOperationsOverview = async (req, res, next) => {
         const tr = transporterByOwner.get(u.id);
         const veh = tr ? vehicleByTransporter.get(tr.id) : null;
         const vType = veh ? typeById.get(veh.vehicle_type_id) : null;
-        const isOnline = Boolean(u.last_location_at && new Date(u.last_location_at) >= onlineSince);
+        const isOnline = Boolean(
+          u.is_online || (u.last_location_at && new Date(u.last_location_at) >= onlineSince)
+        );
         return {
           id: u.id,
           full_name: u.full_name,
@@ -323,7 +326,9 @@ exports.getOperationsOverview = async (req, res, next) => {
           completed_deliveries: completedByDriver.get(u.id) || 0,
           rating_avg: prof?.rating_avg != null ? Number(prof.rating_avg) : null,
           rating_count: prof?.rating_count || 0,
-          online: Boolean(u.last_location_at && new Date(u.last_location_at) >= onlineSince),
+          online: Boolean(
+            u.is_online || (u.last_location_at && new Date(u.last_location_at) >= onlineSince)
+          ),
         };
       })
       .sort((a, b) => b.completed_deliveries - a.completed_deliveries || (b.rating_avg || 0) - (a.rating_avg || 0))

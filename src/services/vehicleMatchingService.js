@@ -126,6 +126,7 @@ async function matchVehiclesForRequest({
                   "last_latitude",
                   "last_longitude",
                   "last_location_at",
+                  "is_online",
                 ],
               },
             ],
@@ -180,25 +181,34 @@ async function matchVehiclesForRequest({
       vehicle.transporter?.drivers?.[0]?.user ||
       null;
 
+    const driverOnline = Boolean(driver?.is_online);
     const driverLat = toNum(driver?.last_latitude) ?? toNum(vehicle.current_latitude);
     const driverLon = toNum(driver?.last_longitude) ?? toNum(vehicle.current_longitude);
     const pickupLat = toNum(pickup?.latitude ?? pickup?.lat);
     const pickupLon = toNum(pickup?.longitude ?? pickup?.lng);
     const distance_to_pickup_km =
-      driverLat != null && pickupLat != null
+      driverLat != null &&
+      driverLon != null &&
+      pickupLat != null &&
+      pickupLon != null
         ? Number(haversineKm(driverLat, driverLon, pickupLat, pickupLon)?.toFixed(2))
         : null;
 
     let suitability = 70;
     if (hasSlot) suitability += 15;
+    if (driverOnline) suitability += 18;
     if (payload != null) {
       const headroom = (payload - needs.weight_kg) / Math.max(payload, 1);
       suitability += Math.min(10, headroom * 20);
     }
     if (distance_to_pickup_km != null) {
-      suitability -= Math.min(25, distance_to_pickup_km / 2);
+      // Online drivers: prefer nearer ones. Offline: still use last-known distance, but milder.
+      const distancePenalty = driverOnline
+        ? Math.min(25, distance_to_pickup_km / 2)
+        : Math.min(12, distance_to_pickup_km / 4);
+      suitability -= distancePenalty;
     } else {
-      suitability -= 5;
+      suitability -= driverOnline ? 5 : 10;
     }
 
     matches.push({
@@ -218,7 +228,11 @@ async function matchVehiclesForRequest({
           }
         : null,
       available_now: hasSlot,
+      is_online: driverOnline,
       distance_to_pickup_km,
+      last_location_at: driver?.last_location_at || null,
+      last_latitude: driverLat,
+      last_longitude: driverLon,
       estimated_duration_minutes: duration_minutes,
       rate_per_km: resolveRatePerKm(
         {
@@ -237,6 +251,8 @@ async function matchVehiclesForRequest({
             full_name: driver.full_name,
             phone: driver.phone,
             profile_image_url: driver.profile_image_url,
+            is_online: driverOnline,
+            last_location_at: driver.last_location_at || null,
           }
         : null,
       suitability_score: Number(Math.max(0, suitability).toFixed(1)),
@@ -248,6 +264,15 @@ async function matchVehiclesForRequest({
   }
 
   matches.sort((a, b) => {
+    // Online drivers first, then nearer ones, then suitability / price.
+    if (Boolean(b.is_online) !== Boolean(a.is_online)) {
+      return Number(b.is_online) - Number(a.is_online);
+    }
+    const da = a.distance_to_pickup_km;
+    const db = b.distance_to_pickup_km;
+    if (da != null && db != null && da !== db) return da - db;
+    if (da != null && db == null) return -1;
+    if (da == null && db != null) return 1;
     if (b.suitability_score !== a.suitability_score) {
       return b.suitability_score - a.suitability_score;
     }

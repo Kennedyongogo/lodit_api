@@ -1,7 +1,17 @@
+const crypto = require("crypto");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const { User, DriverProfile } = require("../models");
 const config = require("../config/config");
+
+/** Every login gets its own JWT id so sessions never collide by token value. */
+function signUserToken(userId) {
+  return jwt.sign(
+    { id: userId, type: "user", jti: crypto.randomUUID() },
+    config.jwtSecret,
+    { expiresIn: "7d" }
+  );
+}
 
 function serializeUser(user, driverProfile = null) {
   const verificationStatus = driverProfile?.verification_status || null;
@@ -16,6 +26,7 @@ function serializeUser(user, driverProfile = null) {
     driver_onboarding_complete: Boolean(driverProfile && driverProfile.license_number),
     verification_status: verificationStatus,
     driver_verified: verificationStatus === "verified",
+    is_online: Boolean(user.is_online),
   };
 }
 
@@ -78,13 +89,71 @@ exports.login = async (req, res, next) => {
       return res.status(401).json({ success: false, message: "Account is not active" });
     }
 
-    const token = jwt.sign({ id: user.id, type: "user" }, config.jwtSecret, { expiresIn: "7d" });
-    await user.update({ last_login: new Date(), last_login_ip: req.ip });
+    const token = signUserToken(user.id);
+    const updates = {
+      last_login: new Date(),
+      last_login_ip: req.ip,
+      last_seen_at: new Date(),
+    };
+    // Drivers become online as soon as they sign in.
+    if (user.role === "driver") {
+      updates.is_online = true;
+    }
+    await user.update(updates);
+    await user.reload();
 
     return res.json({
       success: true,
       token,
       user: serializeUser(user, user.driver_profile),
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+/**
+ * Explicit logout. Drivers are marked offline and their last GPS ping is kept
+ * (or refreshed from the body) so customers can still see last-known distance.
+ */
+exports.logout = async (req, res, next) => {
+  try {
+    const user = await User.findByPk(req.userId);
+    if (!user) return res.status(404).json({ success: false, message: "User not found" });
+
+    const updates = {
+      is_online: false,
+      last_seen_at: new Date(),
+    };
+
+    const latitude = Number(req.body?.latitude);
+    const longitude = Number(req.body?.longitude);
+    if (
+      Number.isFinite(latitude) &&
+      Number.isFinite(longitude) &&
+      latitude >= -90 &&
+      latitude <= 90 &&
+      longitude >= -180 &&
+      longitude <= 180
+    ) {
+      updates.last_latitude = latitude;
+      updates.last_longitude = longitude;
+      updates.last_location_at = new Date();
+    }
+
+    await user.update(updates);
+    await user.reload();
+
+    return res.json({
+      success: true,
+      message: "Signed out",
+      data: {
+        id: user.id,
+        is_online: false,
+        last_latitude: user.last_latitude,
+        last_longitude: user.last_longitude,
+        last_location_at: user.last_location_at,
+      },
     });
   } catch (error) {
     return next(error);

@@ -117,6 +117,12 @@ module.exports = (sequelize) => {
         type: DataTypes.DATE,
         allowNull: true,
       },
+      // Explicit presence for drivers: set true on login / GPS sync, false on logout.
+      is_online: {
+        type: DataTypes.BOOLEAN,
+        allowNull: false,
+        defaultValue: false,
+      },
       deleted_at: {
         type: DataTypes.DATE,
         allowNull: true,
