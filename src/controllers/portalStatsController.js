@@ -92,6 +92,12 @@ exports.getDriverMyStats = async (req, res, next) => {
                   },
                 ],
               },
+              {
+                model: Review,
+                as: "reviews",
+                attributes: ["id", "rating", "comment", "created_at", "reviewee_driver_user_id"],
+                required: false,
+              },
             ],
           },
         ],
@@ -213,15 +219,33 @@ exports.getDriverMyStats = async (req, res, next) => {
           ? "await_verification"
           : "ready_for_jobs";
 
-    const recentDeliveries = deliveries.slice(0, 6).map((d) => ({
-      id: d.id,
-      booking_number: d.booking?.booking_number || "—",
-      status: d.status,
-      amount: num(d.booking?.total_amount),
-      pickup: d.booking?.quote?.transport_request?.pickup_address_text || "Pickup",
-      dropoff: d.booking?.quote?.transport_request?.delivery_address_text || "Drop-off",
-      created_at: d.created_at,
-    }));
+    /* Home teaser: latest 3 completed jobs with customer rating when present. */
+    const recentDeliveries = [...completed]
+      .sort((a, b) => {
+        const ta = new Date(a.delivered_at || a.updated_at || a.created_at).getTime();
+        const tb = new Date(b.delivered_at || b.updated_at || b.created_at).getTime();
+        return tb - ta;
+      })
+      .slice(0, 3)
+      .map((d) => {
+        const reviews = d.booking?.reviews || [];
+        const review =
+          reviews.find((r) => r.reviewee_driver_user_id === driverId) || reviews[0] || null;
+        return {
+          id: d.id,
+          booking_id: d.booking_id || d.booking?.id || null,
+          booking_number: d.booking?.booking_number || "—",
+          status: d.status,
+          amount: num(d.booking?.total_amount),
+          pickup: d.booking?.quote?.transport_request?.pickup_address_text || "Pickup",
+          dropoff: d.booking?.quote?.transport_request?.delivery_address_text || "Drop-off",
+          delivered_at: d.delivered_at || d.updated_at || d.created_at,
+          created_at: d.created_at,
+          rating: review?.rating != null ? Number(review.rating) : null,
+          rating_comment: review?.comment || null,
+          review_id: review?.id || null,
+        };
+      });
 
     res.json({
       success: true,
@@ -372,17 +396,25 @@ exports.getCustomerMyStats = async (req, res, next) => {
       }
     }
 
-    const recentBookings = bookings.slice(0, 6).map((b) => ({
-      id: b.id,
-      booking_number: b.booking_number,
-      status: b.status,
-      paid: paidBookingIds.has(b.id),
-      insured: Boolean(b.insurance_selected),
-      total_amount: num(b.total_amount),
-      pickup: b.quote?.transport_request?.pickup_address_text || "Pickup",
-      dropoff: b.quote?.transport_request?.delivery_address_text || "Drop-off",
-      created_at: b.created_at || b.createdAt,
-    }));
+    /* Home teaser: latest 3 completed shipments only. */
+    const recentBookings = [...completedBookings]
+      .sort((a, b) => {
+        const ta = new Date(a.created_at || a.createdAt).getTime();
+        const tb = new Date(b.created_at || b.createdAt).getTime();
+        return tb - ta;
+      })
+      .slice(0, 3)
+      .map((b) => ({
+        id: b.id,
+        booking_number: b.booking_number,
+        status: b.status,
+        paid: paidBookingIds.has(b.id),
+        insured: Boolean(b.insurance_selected),
+        total_amount: num(b.total_amount),
+        pickup: b.quote?.transport_request?.pickup_address_text || "Pickup",
+        dropoff: b.quote?.transport_request?.delivery_address_text || "Drop-off",
+        created_at: b.created_at || b.createdAt,
+      }));
 
     res.json({
       success: true,

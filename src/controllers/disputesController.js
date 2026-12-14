@@ -13,7 +13,7 @@ function httpError(status, message) {
 // POST /api/disputes  (customer)
 exports.createDispute = async (req, res, next) => {
   try {
-    const { booking_id, kind = "other", description = "", claimed_amount = null } = req.body;
+    const { booking_id, kind = "other", description = "" } = req.body;
     if (!KINDS.includes(kind)) throw httpError(400, "Choose a valid issue type");
     if (String(description).trim().length < 10) {
       throw httpError(400, "Describe what happened (at least 10 characters)");
@@ -34,7 +34,7 @@ exports.createDispute = async (req, res, next) => {
       customer_id: req.userId,
       kind,
       description: String(description).trim().slice(0, 2000),
-      claimed_amount: claimed_amount != null ? round2(claimed_amount) : null,
+      claimed_amount: null,
       status: "open",
     });
 

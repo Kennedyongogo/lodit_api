@@ -52,7 +52,11 @@ exports.createReview = async (req, res, next) => {
         type: "rating_received",
         title: "New rating",
         body: `A customer rated your delivery ${stars} out of 5.`,
-        metadata: { booking_id: booking.id, review_id: review.id },
+        metadata: {
+          booking_id: booking.id,
+          review_id: review.id,
+          delivery_id: delivery?.id || null,
+        },
       });
     }
 

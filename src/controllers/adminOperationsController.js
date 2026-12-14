@@ -113,7 +113,7 @@ exports.getOperationsOverview = async (req, res, next) => {
         attributes: ["id", "booking_id", "subtotal", "vat_amount", "total", "status"],
       }),
       Dispute.findAll({
-        attributes: ["id", "booking_id", "kind", "status", "claimed_amount", "approved_amount"],
+        attributes: ["id", "booking_id", "kind", "status", "approved_amount"],
       }),
       Review.findAll({
         attributes: ["id", "rating", "reviewee_driver_user_id"],

@@ -16,6 +16,7 @@ const {
 } = require("../controllers/driverPaymentController");
 const { getDriverMyStats } = require("../controllers/portalStatsController");
 const { getMyEarnings } = require("../controllers/driverEarningsController");
+const { getMyCompletedJobs } = require("../controllers/driverCompletedController");
 
 const router = express.Router();
 
@@ -39,6 +40,12 @@ router.get(
   authenticateUser,
   authorizeRoles(["driver", "admin"]),
   getMyEarnings
+);
+router.get(
+  "/me/completed-jobs",
+  authenticateUser,
+  authorizeRoles(["driver", "admin"]),
+  getMyCompletedJobs
 );
 router.get(
   "/payment-banks",
