@@ -380,41 +380,92 @@ async function routeLeg(from, to) {
 }
 
 /**
- * Builds the job route: driver -> pickup (if driver position known), then pickup -> drop-off.
- * Result is cached briefly so frequent map polls do not hit OSRM every time.
+ * Uber-style routing:
+ * - Stable corridor geometry for map-matching the vehicle (does not shrink each GPS tick)
+ * - Remaining ETA/line from live GPS for the customer/driver HUD
  */
-async function buildJobRoute({ from, pickup, dropoff, cacheKey }) {
+async function buildJobRoute({ from, pickup, dropoff, cacheKey, phase = "to_pickup" }) {
   const cached = cacheGet(cacheKey);
   if (cached) return cached;
 
   const value = {
+    phase,
     to_pickup: null,
     to_pickup_km: null,
     to_pickup_minutes: null,
     to_pickup_steps: [],
+    // Stable pickup → drop-off corridor (vehicle snaps to this after pickup).
     pickup_to_dropoff: null,
     pickup_to_dropoff_km: null,
     pickup_to_dropoff_minutes: null,
     pickup_to_dropoff_steps: [],
+    // Remaining live navigation from current GPS (ETA + drawn “ahead” line).
+    to_dropoff: null,
+    to_dropoff_km: null,
+    to_dropoff_minutes: null,
+    to_dropoff_steps: [],
+    // Alias used by clients for map-matching.
+    nav_line: null,
+    remaining_km: null,
+    remaining_minutes: null,
     provider: null,
   };
 
-  if (isCoord(from)) {
-    const leg = await routeLeg(from, pickup);
-    value.to_pickup = leg.points;
-    value.to_pickup_km = leg.km;
-    value.to_pickup_minutes = leg.minutes;
-    value.to_pickup_steps = leg.steps;
-    value.provider = leg.provider;
+  // Corridor is cached separately so GPS movement does not rebuild it every tick.
+  const corridorKey =
+    isCoord(pickup) && isCoord(dropoff)
+      ? `corridor:${pickup.lat.toFixed(5)},${pickup.lng.toFixed(5)}:${dropoff.lat.toFixed(5)},${dropoff.lng.toFixed(5)}`
+      : null;
+  let corridor = corridorKey ? cacheGet(corridorKey) : null;
+  if (!corridor && corridorKey) {
+    corridor = await routeLeg(pickup, dropoff);
+    cacheSet(corridorKey, corridor);
+  }
+  if (corridor) {
+    value.pickup_to_dropoff = corridor.points;
+    value.pickup_to_dropoff_km = corridor.km;
+    value.pickup_to_dropoff_minutes = corridor.minutes;
+    value.pickup_to_dropoff_steps = corridor.steps;
+    value.provider = corridor.provider;
   }
 
-  if (isCoord(dropoff)) {
-    const leg = await routeLeg(pickup, dropoff);
-    value.pickup_to_dropoff = leg.points;
-    value.pickup_to_dropoff_km = leg.km;
-    value.pickup_to_dropoff_minutes = leg.minutes;
-    value.pickup_to_dropoff_steps = leg.steps;
-    value.provider = value.provider || leg.provider;
+  if (phase === "to_dropoff") {
+    value.nav_line = value.pickup_to_dropoff;
+    if (isCoord(from) && isCoord(dropoff)) {
+      const leg = await routeLeg(from, dropoff);
+      value.to_dropoff = leg.points;
+      value.to_dropoff_km = leg.km;
+      value.to_dropoff_minutes = leg.minutes;
+      value.to_dropoff_steps = leg.steps;
+      value.remaining_km = leg.km;
+      value.remaining_minutes = leg.minutes;
+      value.provider = value.provider || leg.provider;
+      // If far off the stable corridor, remaining path becomes the snap line.
+      if (isCoord(from) && value.pickup_to_dropoff?.length) {
+        const nearest = value.pickup_to_dropoff.reduce(
+          (best, pt) => {
+            const d = haversineKm(from.lat, from.lng, pt[0], pt[1]);
+            return d < best.d ? { d, pt } : best;
+          },
+          { d: Infinity, pt: null }
+        );
+        if (nearest.d > 0.18) {
+          value.nav_line = leg.points;
+        }
+      }
+    }
+  } else {
+    if (isCoord(from) && isCoord(pickup)) {
+      const leg = await routeLeg(from, pickup);
+      value.to_pickup = leg.points;
+      value.to_pickup_km = leg.km;
+      value.to_pickup_minutes = leg.minutes;
+      value.to_pickup_steps = leg.steps;
+      value.remaining_km = leg.km;
+      value.remaining_minutes = leg.minutes;
+      value.nav_line = leg.points;
+      value.provider = value.provider || leg.provider;
+    }
   }
 
   cacheSet(cacheKey, value);
@@ -422,7 +473,12 @@ async function buildJobRoute({ from, pickup, dropoff, cacheKey }) {
 }
 
 function roundKey(from) {
-  return isCoord(from) ? `${from.lat.toFixed(3)},${from.lng.toFixed(3)}` : "none";
+  // ~40 m cells so remaining routes refresh as the driver moves (Uber-like).
+  return isCoord(from) ? `${from.lat.toFixed(4)},${from.lng.toFixed(4)}` : "none";
+}
+
+function routePhaseForDeliveryStatus(status) {
+  return status === "picked_up" || status === "in_transit" ? "to_dropoff" : "to_pickup";
 }
 
 /** Driver's route for one of their offers (open or accepted). */
@@ -436,11 +492,27 @@ async function getDriverJobRoute(userId, offerId, from) {
   const { pickup, dropoff } = coordsOf(offer);
   if (!isCoord(pickup)) throw httpError(422, "Pickup location is not set for this job");
 
+  let phase = "to_pickup";
+  if (offer.status === "accepted") {
+    const delivery = await Delivery.findOne({
+      where: {
+        booking_id: offer.booking_id,
+        driver_user_id: userId,
+        status: { [Op.in]: ACTIVE_DELIVERY_STATUSES },
+      },
+      attributes: ["status"],
+      order: [["created_at", "DESC"]],
+    });
+    phase = routePhaseForDeliveryStatus(delivery?.status);
+  }
+
+  const fromCoord = isCoord(from) ? from : null;
   return buildJobRoute({
-    from: isCoord(from) ? from : null,
+    from: fromCoord,
     pickup,
     dropoff: isCoord(dropoff) ? dropoff : null,
-    cacheKey: `offer:${offer.id}:${roundKey(from)}`,
+    phase,
+    cacheKey: `offer:${offer.id}:${phase}:${roundKey(fromCoord)}`,
   });
 }
 
@@ -453,7 +525,7 @@ async function getCustomerTracking(customerId) {
         model: Booking,
         as: "booking",
         where: { customer_id: customerId },
-        attributes: ["id", "vehicle_id", "customer_id"],
+        attributes: ["id", "vehicle_id", "customer_id", "booking_number"],
       },
     ],
     order: [["created_at", "DESC"]],
@@ -481,18 +553,21 @@ async function getCustomerTracking(customerId) {
           : null;
 
       const { pickup, dropoff } = offer ? coordsOf(offer) : { pickup: null, dropoff: null };
+      const phase = routePhaseForDeliveryStatus(delivery.status);
       const route =
         pickup && isCoord(pickup)
           ? await buildJobRoute({
               from: driverPos,
               pickup,
               dropoff: isCoord(dropoff) ? dropoff : null,
-              cacheKey: `booking:${booking.id}:${roundKey(driverPos)}`,
+              phase,
+              cacheKey: `booking:${booking.id}:${phase}:${roundKey(driverPos)}`,
             })
           : null;
 
       return {
         booking_id: booking.id,
+        booking_number: booking.booking_number || null,
         delivery_id: delivery.id,
         delivery_status: delivery.status,
         // Shown to the customer only, so they can give the code to the receiver.

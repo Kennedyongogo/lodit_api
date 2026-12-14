@@ -14,9 +14,11 @@ const driverOnly = [authenticateUser, authorizeRoles(["driver"])];
 const customerOnly = [authenticateUser, authorizeRoles(["customer"])];
 
 router.get("/driver", ...driverOnly, cacheGet(5), getDriverJobs);
-router.get("/offers/:id/route", ...driverOnly, cacheGet(20), getJobRoute);
+// Live remaining route — short cache; position changes invalidate via ~100 m key on server.
+router.get("/offers/:id/route", ...driverOnly, cacheGet(3), getJobRoute);
 router.post("/offers/:id/accept", ...driverOnly, acceptJobOffer);
 router.post("/offers/:id/decline", ...driverOnly, declineJobOffer);
-router.get("/customer/active", ...customerOnly, cacheGet(5), getCustomerActiveJobs);
+// Never cache live customer tracking — driver GPS must move on every poll.
+router.get("/customer/active", ...customerOnly, getCustomerActiveJobs);
 
 module.exports = router;

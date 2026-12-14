@@ -1,5 +1,62 @@
 const { Op } = require("sequelize");
-const { User, Vehicle, VehicleType, DriverProfile, Transporter } = require("../models");
+const {
+  User,
+  Vehicle,
+  VehicleType,
+  DriverProfile,
+  Transporter,
+  Delivery,
+  Booking,
+} = require("../models");
+const { emitToUser } = require("../services/realtime");
+
+const ACTIVE_DELIVERY_STATUSES = ["assigned", "picked_up", "in_transit"];
+
+/**
+ * Push live GPS to customers tracking this trip, and echo to the driver
+ * so simulated / server-side location updates move the driver map too (Uber-like).
+ */
+async function broadcastDriverLocationToCustomers(driverUserId, latitude, longitude) {
+  const at = new Date().toISOString();
+  // Driver map: follow server GPS (needed for demos + any non-browser location source).
+  emitToUser(driverUserId, "map:location", {
+    latitude,
+    longitude,
+    source: "server",
+    last_location_at: at,
+  });
+
+  const deliveries = await Delivery.findAll({
+    where: {
+      driver_user_id: driverUserId,
+      status: { [Op.in]: ACTIVE_DELIVERY_STATUSES },
+    },
+    attributes: ["id", "booking_id", "status"],
+    include: [
+      {
+        model: Booking,
+        as: "booking",
+        attributes: ["id", "customer_id"],
+        required: true,
+      },
+    ],
+    limit: 20,
+  });
+
+  for (const delivery of deliveries) {
+    const customerId = delivery.booking?.customer_id;
+    if (!customerId) continue;
+    emitToUser(customerId, "driver:location", {
+      booking_id: delivery.booking_id,
+      delivery_id: delivery.id,
+      delivery_status: delivery.status,
+      driver_id: driverUserId,
+      latitude,
+      longitude,
+      last_location_at: at,
+    });
+  }
+}
 
 exports.searchPlaces = async (req, res, next) => {
   try {
@@ -116,6 +173,10 @@ exports.updateMyLocation = async (req, res, next) => {
 
     if (user.role === "driver") {
       await syncDriverVehicleLocations(user.id, latitude, longitude);
+      // Fire-and-forget: customers watching this trip should see the pin move.
+      broadcastDriverLocationToCustomers(user.id, latitude, longitude).catch((err) => {
+        console.warn("driver location broadcast failed:", err.message);
+      });
     }
 
     return res.json({
