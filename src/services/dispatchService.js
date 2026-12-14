@@ -151,17 +151,27 @@ async function listDriverJobs(userId) {
     limit: 20,
   });
 
+  const bookingIds = accepted.map((o) => o.booking_id);
   const deliveries = accepted.length
     ? await Delivery.findAll({
         where: {
           driver_user_id: userId,
-          booking_id: accepted.map((o) => o.booking_id),
+          booking_id: bookingIds,
           status: ACTIVE_DELIVERY_STATUSES,
         },
         attributes: ["id", "booking_id", "status"],
       })
     : [];
   const deliveryByBooking = new Map(deliveries.map((d) => [d.booking_id, d]));
+
+  const { Payment } = require("../models");
+  const paidRows = bookingIds.length
+    ? await Payment.findAll({
+        where: { booking_id: bookingIds, status: "paid" },
+        attributes: ["booking_id"],
+      })
+    : [];
+  const paidBookingIds = new Set(paidRows.map((p) => p.booking_id));
 
   const active = accepted
     .filter((o) => deliveryByBooking.has(o.booking_id))
@@ -171,6 +181,7 @@ async function listDriverJobs(userId) {
         ...offerDto(o),
         delivery_id: delivery.id,
         delivery_status: delivery.status,
+        payment_status: paidBookingIds.has(o.booking_id) ? "paid" : "unpaid",
       };
     });
 

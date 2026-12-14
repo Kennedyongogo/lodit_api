@@ -3,7 +3,7 @@
  * otherwise simulated payments that go through the same result handling.
  */
 const crypto = require("crypto");
-const { Booking, Payment, sequelize } = require("../models");
+const { Booking, Payment, Delivery, sequelize } = require("../models");
 const { mpesaConfig, mpesaBaseUrl, isMpesaConfigured, getCallbackUrl } = require("../config/mpesa");
 const { normalizeKenyanPhone, parseStkCallback } = require("./policy");
 const { issueInvoice } = require("./invoiceService");
@@ -180,6 +180,30 @@ async function applyPaymentResult(payment, { success, receipt = null, amount = n
       metadata: { booking_id: booking.id, invoice_id: outcome.invoice.id },
       sms: true,
     });
+
+    // Assigned driver can proceed to pickup once payment is held.
+    const assigned = await Delivery.findOne({
+      where: { booking_id: booking.id },
+      attributes: ["id", "driver_user_id"],
+      order: [["created_at", "DESC"]],
+    });
+    if (assigned?.driver_user_id) {
+      await notifyUser(assigned.driver_user_id, {
+        type: "booking_paid",
+        title: "Payment confirmed — ready for pickup",
+        body: `${booking.booking_number} is paid (${amountText}). You can tap Picked up when you collect the cargo.`,
+        metadata: {
+          booking_id: booking.id,
+          delivery_id: assigned.id,
+        },
+        sms: true,
+      });
+      emitToUser(assigned.driver_user_id, "job:update", {
+        booking_id: booking.id,
+        delivery_id: assigned.id,
+        payment_status: "paid",
+      });
+    }
   } else {
     await notifyUser(booking.customer_id, {
       type: "payment_failed",

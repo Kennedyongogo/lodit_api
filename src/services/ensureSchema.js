@@ -41,8 +41,25 @@ async function ensureLogisticsSchema() {
     // optional
   }
 
-  const { Goods, ImageEstimate, WeightVerification, JobOffer, Invoice, Dispute, VehicleType } = require("../models");
-  for (const model of [Goods, ImageEstimate, WeightVerification, JobOffer, Invoice, Dispute]) {
+  const {
+    Goods,
+    ImageEstimate,
+    WeightVerification,
+    JobOffer,
+    Invoice,
+    Dispute,
+    VehicleType,
+    DriverPaymentAccount,
+  } = require("../models");
+  for (const model of [
+    Goods,
+    ImageEstimate,
+    WeightVerification,
+    JobOffer,
+    Invoice,
+    Dispute,
+    DriverPaymentAccount,
+  ]) {
     await model.sync();
   }
 

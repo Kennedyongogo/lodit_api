@@ -9,7 +9,13 @@ const {
   getDriverById,
   updateDriverVerification,
 } = require("../controllers/driversController");
+const {
+  getMyPaymentAccount,
+  upsertMyPaymentAccount,
+  listPaymentBanks,
+} = require("../controllers/driverPaymentController");
 const { getDriverMyStats } = require("../controllers/portalStatsController");
+const { getMyEarnings } = require("../controllers/driverEarningsController");
 
 const router = express.Router();
 
@@ -27,6 +33,30 @@ router.get(
   authenticateUser,
   authorizeRoles(["driver", "admin"]),
   getDriverMyStats
+);
+router.get(
+  "/me/earnings",
+  authenticateUser,
+  authorizeRoles(["driver", "admin"]),
+  getMyEarnings
+);
+router.get(
+  "/payment-banks",
+  authenticateUser,
+  authorizeRoles(["driver", "admin"]),
+  listPaymentBanks
+);
+router.get(
+  "/me/payment-account",
+  authenticateUser,
+  authorizeRoles(["driver", "admin"]),
+  getMyPaymentAccount
+);
+router.put(
+  "/me/payment-account",
+  authenticateUser,
+  authorizeRoles(["driver", "admin"]),
+  upsertMyPaymentAccount
 );
 router.patch("/me", authenticateUser, updateMyDriverProfile);
 

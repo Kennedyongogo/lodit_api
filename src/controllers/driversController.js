@@ -183,7 +183,17 @@ function vehicleCostProfile(vehicle) {
   return vehicle.cost_profile || vehicle.dataValues?.cost_profile || null;
 }
 
-function setupSummary(bundle) {
+async function hasActivePaymentAccount(userId) {
+  if (!userId) return false;
+  const { DriverPaymentAccount } = require("../models");
+  const row = await DriverPaymentAccount.findOne({
+    where: { driver_user_id: userId, is_active: true },
+    attributes: ["id"],
+  });
+  return Boolean(row);
+}
+
+function setupSummary(bundle, { hasPaymentAccount = false } = {}) {
   const profile = bundle?.driver_profile || null;
   const vehicles = (bundle?.owned_transporters || []).flatMap((t) => t.vehicles || []);
   const hasCost = vehicles.some((v) => Boolean(vehicleCostProfile(v)));
@@ -196,7 +206,8 @@ function setupSummary(bundle) {
     vehicles.length > 0 &&
     hasCost &&
     hasImage &&
-    hasDocuments;
+    hasDocuments &&
+    hasPaymentAccount;
 
   return {
     has_driver_profile: Boolean(profile),
@@ -205,6 +216,7 @@ function setupSummary(bundle) {
     has_cost_profile: hasCost,
     has_vehicle_image: hasImage,
     has_vehicle_documents: hasDocuments,
+    has_payment_account: Boolean(hasPaymentAccount),
     setup_complete: setupComplete,
     verification_status: profile?.verification_status || null,
     driver_verified: profile?.verification_status === "verified",
@@ -212,6 +224,14 @@ function setupSummary(bundle) {
       setupComplete && profile?.verification_status === "pending",
   };
 }
+
+async function buildSetupSummary(bundle) {
+  const userId = bundle?.id || bundle?.user_id || null;
+  const hasPaymentAccount = await hasActivePaymentAccount(userId);
+  return setupSummary(bundle, { hasPaymentAccount });
+}
+
+exports.buildSetupSummary = buildSetupSummary;
 
 /** After login: become a driver with license details. */
 exports.onboardDriver = async (req, res, next) => {
@@ -347,7 +367,7 @@ exports.onboardDriver = async (req, res, next) => {
         user: bundle,
         driver_profile: profile,
         transporter,
-        setup: setupSummary(bundle),
+        setup: await buildSetupSummary(bundle),
       },
     });
   } catch (error) {
@@ -369,7 +389,7 @@ exports.getMyDriverProfile = async (req, res, next) => {
     return res.json({
       success: true,
       data: bundle,
-      setup: setupSummary(bundle),
+      setup: await buildSetupSummary(bundle),
     });
   } catch (error) {
     return next(error);
@@ -435,7 +455,7 @@ exports.getSetupBootstrap = async (req, res, next) => {
         next = {
           onboarding_required: false,
           driver: plain,
-          setup: setupSummary(bundle),
+          setup: await buildSetupSummary(bundle),
         };
       }
       await cacheWrite(driverKey, next, 45);
@@ -526,12 +546,16 @@ exports.listDrivers = async (req, res, next) => {
 
     await attachVehicleCostProfiles(rows);
 
+    const data = await Promise.all(
+      rows.map(async (row) => ({
+        ...row.toJSON(),
+        setup: await buildSetupSummary(row),
+      }))
+    );
+
     return res.json({
       success: true,
-      data: rows.map((row) => ({
-        ...row.toJSON(),
-        setup: setupSummary(row),
-      })),
+      data,
     });
   } catch (error) {
     return next(error);
@@ -574,7 +598,7 @@ exports.updateDriverVerification = async (req, res, next) => {
     }
 
     const bundleBefore = await loadDriverBundle(user.id);
-    const setup = setupSummary(bundleBefore);
+    const setup = await buildSetupSummary(bundleBefore);
     if (verificationStatus === "verified" && !setup.setup_complete) {
       return res.status(400).json({
         success: false,
@@ -616,7 +640,7 @@ exports.updateDriverVerification = async (req, res, next) => {
             ? "Driver verification rejected"
             : "Driver verification set to pending",
       data: bundle,
-      setup: setupSummary(bundle),
+      setup: await buildSetupSummary(bundle),
     });
   } catch (error) {
     if (error.status) {
@@ -643,7 +667,7 @@ exports.getDriverById = async (req, res, next) => {
     return res.json({
       success: true,
       data: bundle,
-      setup: setupSummary(bundle),
+      setup: await buildSetupSummary(bundle),
     });
   } catch (error) {
     return next(error);
@@ -768,7 +792,7 @@ exports.updateMyDriverProfile = async (req, res, next) => {
     return res.json({
       success: true,
       data: bundle,
-      setup: setupSummary(bundle),
+      setup: await buildSetupSummary(bundle),
       review_required: reviewRequired,
       message: reviewRequired
         ? "Profile updated. Your account is pending admin review again before you can receive jobs."

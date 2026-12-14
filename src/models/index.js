@@ -6,6 +6,7 @@ const UserAddress = require("./userAddress")(sequelize);
 const Transporter = require("./transporter")(sequelize);
 const TransporterMember = require("./transporterMember")(sequelize);
 const DriverProfile = require("./driverProfile")(sequelize);
+const DriverPaymentAccount = require("./driverPaymentAccount")(sequelize);
 const VehicleType = require("./vehicleType")(sequelize);
 const Vehicle = require("./vehicle")(sequelize);
 const VehicleDocument = require("./vehicleDocument")(sequelize);
@@ -53,6 +54,7 @@ const models = {
   Transporter,
   TransporterMember,
   DriverProfile,
+  DriverPaymentAccount,
   VehicleType,
   Vehicle,
   VehicleDocument,
@@ -96,6 +98,8 @@ const setupAssociations = () => {
   UserAddress.belongsTo(User, { foreignKey: "user_id", as: "user" });
   User.hasOne(DriverProfile, { foreignKey: "user_id", as: "driver_profile" });
   DriverProfile.belongsTo(User, { foreignKey: "user_id", as: "user" });
+  User.hasOne(DriverPaymentAccount, { foreignKey: "driver_user_id", as: "payment_account" });
+  DriverPaymentAccount.belongsTo(User, { foreignKey: "driver_user_id", as: "driver" });
 
   User.hasMany(Transporter, { foreignKey: "owner_user_id", as: "owned_transporters" });
   Transporter.belongsTo(User, { foreignKey: "owner_user_id", as: "owner" });
@@ -231,6 +235,7 @@ const initializeModels = async () => {
     Transporter,
     TransporterMember,
     DriverProfile,
+    DriverPaymentAccount,
     VehicleType,
     VehicleMake,
     VehicleModelCatalog,
