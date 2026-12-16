@@ -2,7 +2,6 @@ const { Dispute, Booking, Delivery } = require("../models");
 const { notifyUser } = require("../services/notificationService");
 const { round2 } = require("../services/policy");
 
-const KINDS = ["damage", "loss", "late", "delivery_issue", "other"];
 const STATUSES = ["open", "under_review", "approved", "rejected", "resolved"];
 const INSURED_KINDS = ["damage", "loss"];
 
@@ -13,10 +12,9 @@ function httpError(status, message) {
 // POST /api/disputes  (customer)
 exports.createDispute = async (req, res, next) => {
   try {
-    const { booking_id, kind = "other", description = "" } = req.body;
-    if (!KINDS.includes(kind)) throw httpError(400, "Choose a valid issue type");
+    const { booking_id, description = "" } = req.body;
     if (String(description).trim().length < 10) {
-      throw httpError(400, "Describe what happened (at least 10 characters)");
+      throw httpError(400, "Describe the problem (at least 10 characters)");
     }
 
     const booking = await Booking.findByPk(booking_id);
@@ -28,11 +26,12 @@ exports.createDispute = async (req, res, next) => {
       order: [["created_at", "DESC"]],
     });
 
+    // Customers only describe the issue; kind stays "other" (admin can reclassify later).
     const row = await Dispute.create({
       booking_id: booking.id,
       delivery_id: delivery?.id || null,
       customer_id: req.userId,
-      kind,
+      kind: "other",
       description: String(description).trim().slice(0, 2000),
       claimed_amount: null,
       status: "open",

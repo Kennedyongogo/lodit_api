@@ -2,8 +2,8 @@ const { DataTypes } = require("sequelize");
 
 module.exports = (sequelize) => {
   /**
-   * Customer complaints and insurance claims. Damage and loss kinds are paid
-   * out only when the booking carried cargo insurance.
+   * Customer problem reports. Customers submit a description only (kind defaults
+   * to "other"). Damage/loss kinds remain for admin insurance payouts.
    */
   const Dispute = sequelize.define(
     "Dispute",
