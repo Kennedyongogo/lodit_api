@@ -2,6 +2,7 @@ const { ImapFlow } = require("imapflow");
 const { simpleParser } = require("mailparser");
 const MailComposer = require("nodemailer/lib/mail-composer");
 const { sendMail } = require("./mailService");
+const { buildSupportReplyEmail } = require("./mailTemplates");
 
 const LIST_CACHE_TTL_MS = 8_000;
 const DETAIL_CACHE_TTL_MS = 60_000;
@@ -210,12 +211,36 @@ function stripHtml(html) {
     .trim();
 }
 
-function escapeHtmlLite(value) {
+function normalizeSubject(subject) {
+  let value = String(subject || "").trim();
+  // Strip repeated Re:/Fwd: prefixes.
+  for (let i = 0; i < 5; i += 1) {
+    const next = value.replace(/^(re|fw|fwd)\s*:\s*/i, "").trim();
+    if (next === value) break;
+    value = next;
+  }
+  return value.toLowerCase();
+}
+
+function cleanMessageId(value) {
   return String(value || "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/[<>\s]/g, "")
+    .toLowerCase();
+}
+
+function sameMessageId(a, b) {
+  const left = cleanMessageId(a);
+  const right = cleanMessageId(b);
+  return Boolean(left && right && left === right);
+}
+
+function referencesInclude(references, messageId) {
+  const needle = cleanMessageId(messageId);
+  if (!needle) return false;
+  const hay = Array.isArray(references)
+    ? references.map(cleanMessageId).join(" ")
+    : cleanMessageId(String(references || "").replace(/[<>]/g, " "));
+  return hay.includes(needle);
 }
 
 function mapListMessage(msg, folderKey) {
@@ -224,12 +249,16 @@ function mapListMessage(msg, folderKey) {
   const toList = addressList(envelope.to);
   const toPrimary = toList[0] || { name: "", address: "" };
   const isSent = folderKey === "sent";
+  const messageId = envelope.messageId || null;
+  const inReplyTo = envelope.inReplyTo || null;
 
   return {
     uid: msg.uid,
     seq: msg.seq,
     folder: folderKey,
     subject: envelope.subject || "(No subject)",
+    messageId,
+    inReplyTo,
     from,
     fromDisplay: isSent
       ? toPrimary.name || toPrimary.address || formatAddresses(envelope.to) || "Unknown"
@@ -241,6 +270,32 @@ function mapListMessage(msg, folderKey) {
     answered: Boolean(msg.flags?.has?.("\\Answered")),
     direction: isSent ? "sent" : "inbound",
   };
+}
+
+function belongsToThread(candidate, root) {
+  if (!candidate || !root) return false;
+  if (candidate.folder === root.folder && Number(candidate.uid) === Number(root.uid)) return true;
+
+  if (sameMessageId(candidate.inReplyTo, root.messageId)) return true;
+  if (sameMessageId(candidate.messageId, root.inReplyTo)) return true;
+  if (referencesInclude(candidate.references, root.messageId)) return true;
+  if (referencesInclude(root.references, candidate.messageId)) return true;
+
+  const sameSubject = normalizeSubject(candidate.subject) === normalizeSubject(root.subject);
+  if (!sameSubject) return false;
+
+  const rootFrom = String(root.from?.address || "").toLowerCase();
+  const candFrom = String(candidate.from?.address || "").toLowerCase();
+  const candTo = String(candidate.to || "").toLowerCase();
+  const support = String(process.env.MAIL_FROM_SUPPORT || "support@loditlogistics.com").toLowerCase();
+  const main = String(process.env.IMAP_USER || process.env.SMTP_USER || "").toLowerCase();
+
+  // Same customer writing again, or our support reply to them.
+  if (rootFrom && candFrom && candFrom === rootFrom) return true;
+  if (rootFrom && candTo.includes(rootFrom) && (candFrom === support || candFrom === main || candidate.direction === "sent")) {
+    return true;
+  }
+  return false;
 }
 
 async function fetchFolderList(client, folderKey, take) {
@@ -489,24 +544,27 @@ async function replyToInboxMessage(uid, { body, html } = {}) {
   const supportAddress = process.env.MAIL_FROM_SUPPORT || "support@loditlogistics.com";
   const fromHeader = `"LODIT Logistics" <${supportAddress}>`;
   const quoted = original.text || stripHtml(original.html || "") || "";
-  const quotedBlock = quoted
-    ? `\n\n---\nOn ${original.date ? new Date(original.date).toUTCString() : "an earlier date"}, ${
-        original.fromDisplay || to
-      } wrote:\n${quoted
-        .split("\n")
-        .map((line) => `> ${line}`)
-        .join("\n")}`
-    : "";
+  const recipientName = (original.from?.name || original.fromDisplay || "")
+    .replace(/<[^>]+>/g, "")
+    .trim();
 
-  const fullText = `${text}${quotedBlock}`;
-  const safeHtmlBody = text
-    .split("\n")
-    .map((line) => escapeHtmlLite(line) || "&nbsp;")
-    .join("<br/>");
-  const fullHtml =
-    html ||
-    `<div style="font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.55;color:#0B1F3A">${safeHtmlBody}</div>`;
+  const branded =
+    html
+      ? {
+          text: text,
+          html,
+          attachments: [],
+          supportAddress,
+        }
+      : buildSupportReplyEmail({
+          body: text,
+          recipientName: recipientName || "there",
+          originalSubject: original.subject,
+          quotedText: quoted,
+        });
 
+  const fullText = branded.text;
+  const fullHtml = branded.html;
   const references = [original.references, original.messageId].filter(Boolean).join(" ").trim();
   const subject = replySubject(original.subject);
 
@@ -515,15 +573,17 @@ async function replyToInboxMessage(uid, { body, html } = {}) {
     subject,
     text: fullText,
     html: fullHtml,
+    attachments: branded.attachments || [],
     fromKind: "support",
     replyTo: supportAddress,
     inReplyTo: original.messageId || undefined,
     references: references || undefined,
   });
 
-  let sentCopy = null;
-  try {
-    sentCopy = await appendSentCopy({
+  // Return as soon as SMTP accepts the message. Sent-folder copy + answered
+  // flag are background work so the admin UI stays snappy.
+  setImmediate(() => {
+    appendSentCopy({
       from: fromHeader,
       to,
       subject,
@@ -532,19 +592,18 @@ async function replyToInboxMessage(uid, { body, html } = {}) {
       messageId: info.messageId || undefined,
       inReplyTo: original.messageId || undefined,
       references: references || undefined,
+    }).catch((appendError) => {
+      console.error("Could not save reply to Sent folder:", appendError.message);
     });
-  } catch (appendError) {
-    console.error("Could not save reply to Sent folder:", appendError.message);
-  }
 
-  try {
-    await withMailbox("INBOX", async (client) => {
+    withMailbox("INBOX", async (client) => {
       await client.messageFlagsAdd({ uid: Number(uid) }, ["\\Answered"], { uid: true });
-    });
-    invalidateMailboxCaches("inbox");
-  } catch {
-    /* non-fatal */
-  }
+    })
+      .then(() => invalidateMailboxCaches("inbox"))
+      .catch(() => {});
+  });
+
+  invalidateMailboxCaches("sent");
 
   return {
     to,
@@ -552,7 +611,88 @@ async function replyToInboxMessage(uid, { body, html } = {}) {
     subject,
     messageId: info.messageId || null,
     originalUid: original.uid,
-    sent: sentCopy,
+    sent: { folder: "sent", uid: null },
+    message: {
+      uid: `local-${Date.now()}`,
+      folder: "sent",
+      direction: "sent",
+      subject,
+      from: { name: "LODIT Logistics", address: supportAddress },
+      fromDisplay: "LODIT Support",
+      to,
+      date: new Date().toISOString(),
+      seen: true,
+      // Keep the chat bubble clean — plain reply text only.
+      text,
+      html: "",
+      messageId: info.messageId || null,
+      canReply: false,
+    },
+  };
+}
+
+/**
+ * Build a conversation thread around an inbox message: original + related
+ * inbound follow-ups + support replies from Sent.
+ */
+async function getMailboxThread(uid, { markSeen = true } = {}) {
+  const root = await getMailboxMessage(uid, { folder: "inbox", markSeen });
+  const [inboxList, sentList] = await Promise.all([
+    listMailboxMessages({ folder: "inbox", limit: 80 }),
+    listMailboxMessages({ folder: "sent", limit: 80 }),
+  ]);
+
+  const candidates = [
+    ...(inboxList.messages || []).map((item) => ({ ...item, folder: "inbox" })),
+    ...(sentList.messages || []).map((item) => ({ ...item, folder: "sent" })),
+  ].filter((item) => belongsToThread(item, root));
+
+  const unique = new Map();
+  unique.set(`inbox:${root.uid}`, {
+    folder: "inbox",
+    uid: root.uid,
+  });
+  for (const item of candidates) {
+    unique.set(`${item.folder}:${item.uid}`, { folder: item.folder, uid: item.uid });
+  }
+
+  const messages = [];
+  for (const ref of unique.values()) {
+    if (ref.folder === "inbox" && Number(ref.uid) === Number(root.uid)) {
+      messages.push({
+        ...root,
+        direction: "inbound",
+        canReply: false,
+      });
+      continue;
+    }
+    try {
+      const full = await getMailboxMessage(ref.uid, {
+        folder: ref.folder,
+        markSeen: false,
+      });
+      messages.push({
+        ...full,
+        canReply: false,
+      });
+    } catch {
+      /* skip missing */
+    }
+  }
+
+  messages.sort((a, b) => {
+    const da = a.date ? new Date(a.date).getTime() : 0;
+    const db = b.date ? new Date(b.date).getTime() : 0;
+    return da - db;
+  });
+
+  return {
+    rootUid: root.uid,
+    subject: root.subject,
+    participant: root.fromDisplay || root.from?.address || "Customer",
+    participantEmail: root.from?.address || "",
+    mailbox: process.env.IMAP_USER || process.env.SMTP_USER,
+    messages,
   };
 }
 
@@ -562,6 +702,7 @@ const getInboxMessage = (uid, opts) => getMailboxMessage(uid, { ...opts, folder:
 module.exports = {
   listMailboxMessages,
   getMailboxMessage,
+  getMailboxThread,
   listInboxMessages,
   getInboxMessage,
   replyToInboxMessage,

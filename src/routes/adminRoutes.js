@@ -16,6 +16,7 @@ const {
 const {
   listMailboxMessages,
   getMailboxMessage,
+  getMailboxThread,
   replyMailboxMessage,
 } = require("../controllers/adminMailboxController");
 
@@ -33,6 +34,7 @@ router.patch("/ops/deletion-requests/:userId", ...adminOnly, updateDeletionReque
 
 // Main mailbox (IMAP) — React never talks to IMAP directly
 router.get("/mailbox/messages", ...adminOnly, listMailboxMessages);
+router.get("/mailbox/messages/:uid/thread", ...adminOnly, getMailboxThread);
 router.get("/mailbox/messages/:uid", ...adminOnly, getMailboxMessage);
 router.post("/mailbox/messages/:uid/reply", ...adminOnly, replyMailboxMessage);
 

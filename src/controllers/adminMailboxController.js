@@ -1,6 +1,7 @@
 const {
   listMailboxMessages,
   getMailboxMessage,
+  getMailboxThread,
   replyToInboxMessage,
 } = require("../services/mailboxService");
 
@@ -41,14 +42,33 @@ exports.getMailboxMessage = async (req, res) => {
   }
 };
 
+exports.getMailboxThread = async (req, res) => {
+  try {
+    const markSeen = String(req.query.markSeen || "true") !== "false";
+    const data = await getMailboxThread(req.params.uid, { markSeen });
+    return res.json({ success: true, data });
+  } catch (error) {
+    if (error.status) {
+      return res.status(error.status).json({ success: false, message: error.message });
+    }
+    console.error("Mailbox thread failed:", error.message);
+    return res.status(503).json({
+      success: false,
+      message: "Could not open that conversation. Check IMAP settings and try again.",
+    });
+  }
+};
+
 exports.replyMailboxMessage = async (req, res) => {
   try {
     const body = String(req.body?.body || req.body?.message || "").trim();
-    const data = await replyToInboxMessage(req.params.uid, { body });
+    // Do not rebuild the full thread here — that IMAP walk is slow. The UI
+    // applies an optimistic message (and optional data.message) instead.
+    const reply = await replyToInboxMessage(req.params.uid, { body });
     return res.json({
       success: true,
       message: "Reply sent from support@",
-      data,
+      data: reply,
     });
   } catch (error) {
     if (error.status) {

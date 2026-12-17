@@ -59,11 +59,15 @@ function logoBlock({ width = 56 } = {}) {
 }
 
 /**
- * Shared no-reply signature: brand + tagline + support route.
- * Kept transactional — does not invite a reply to no-reply@.
+ * Brand signature. no-reply is transactional; support invites a monitored reply.
  */
-function emailSignatureHtml() {
+function emailSignatureHtml({ kind = "noreply" } = {}) {
   const { site, support, supportMailto } = brandUrls();
+  const isSupport = kind === "support";
+  const footerNote = isSupport
+    ? `Sent by the ${BRAND.company} support team. You can reply directly to this email.`
+    : `This is an automated message from ${BRAND.company}. Please do not reply to this email — replies to no-reply are not monitored.`;
+
   return `
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:28px;border-top:1px solid ${BRAND.line};">
       <tr>
@@ -84,13 +88,13 @@ function emailSignatureHtml() {
             </tr>
           </table>
           <p style="margin:16px 0 0;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:12.5px;line-height:1.55;color:${BRAND.muted};">
-            Need help?
+            ${isSupport ? "Support" : "Need help?"}
             <a href="${supportMailto}" style="color:${BRAND.navyMid};font-weight:700;text-decoration:none;">${escapeHtml(support)}</a>
             &nbsp;·&nbsp;
             <a href="${site}" style="color:${BRAND.navyMid};font-weight:700;text-decoration:none;">${escapeHtml(site.replace(/^https?:\/\//, ""))}</a>
           </p>
           <p style="margin:10px 0 0;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:11.5px;line-height:1.5;color:#8A97A8;">
-            This is an automated message from ${BRAND.company}. Please do not reply to this email — replies to no-reply are not monitored.
+            ${footerNote}
           </p>
         </td>
       </tr>
@@ -98,22 +102,25 @@ function emailSignatureHtml() {
   `;
 }
 
-function emailSignatureText() {
+function emailSignatureText({ kind = "noreply" } = {}) {
   const { site, support } = brandUrls();
+  const isSupport = kind === "support";
   return [
     "—",
     BRAND.company,
     BRAND.tagline,
-    `Need help? ${support}`,
+    `${isSupport ? "Support" : "Need help?"}: ${support}`,
     site,
-    "This is an automated message. Please do not reply to this email.",
+    isSupport
+      ? "You can reply directly to this email."
+      : "This is an automated message. Please do not reply to this email.",
   ].join("\n");
 }
 
 /**
  * Full branded HTML shell used by transactional mail.
  */
-function wrapBrandedEmail({ preheader = "", title, bodyHtml }) {
+function wrapBrandedEmail({ preheader = "", title, bodyHtml, signatureKind = "noreply" }) {
   const safeTitle = escapeHtml(title);
   const safePreheader = escapeHtml(preheader);
 
@@ -169,7 +176,7 @@ function wrapBrandedEmail({ preheader = "", title, bodyHtml }) {
           <tr>
             <td style="background:${BRAND.white};padding:32px 28px 8px;border-left:1px solid ${BRAND.line};border-right:1px solid ${BRAND.line};">
               ${bodyHtml}
-              ${emailSignatureHtml()}
+              ${emailSignatureHtml({ kind: signatureKind })}
             </td>
           </tr>
           <!-- Footer strip -->
@@ -270,10 +277,90 @@ function buildTemporaryPasswordEmail({ fullName, temporaryPassword, role }) {
   };
 }
 
+/**
+ * Branded HTML for human support replies sent from the admin Inbox.
+ */
+function buildSupportReplyEmail({
+  body,
+  recipientName,
+  originalSubject,
+  quotedText,
+} = {}) {
+  const name = escapeHtml(recipientName || "there");
+  const message = String(body || "").trim();
+  const safeBody = escapeHtml(message)
+    .split("\n")
+    .map((line) => line || "&nbsp;")
+    .join("<br/>");
+  const { support } = brandUrls();
+  const subjectBase = String(originalSubject || "your request").trim();
+  const preheader = message.slice(0, 110).replace(/\s+/g, " ");
+
+  const quoted = String(quotedText || "").trim();
+  const quotedHtml = quoted
+    ? `
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:22px 0 0;">
+        <tr>
+          <td style="padding:14px 16px;background:${BRAND.mist};border-left:3px solid ${BRAND.orange};border-radius:0 12px 12px 0;">
+            <p style="margin:0 0 8px;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:11px;font-weight:800;letter-spacing:0.1em;text-transform:uppercase;color:${BRAND.muted};">
+              Previous message
+            </p>
+            <p style="margin:0;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:${BRAND.muted};white-space:pre-wrap;">
+              ${escapeHtml(quoted.slice(0, 1800))}
+            </p>
+          </td>
+        </tr>
+      </table>
+    `
+    : "";
+
+  const bodyHtml = `
+    <p style="margin:0 0 6px;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:12px;font-weight:800;letter-spacing:0.12em;text-transform:uppercase;color:${BRAND.orange};">
+      Support reply
+    </p>
+    <h1 style="margin:0 0 14px;font-family:Georgia,'Times New Roman',serif;font-size:26px;line-height:1.25;color:${BRAND.navy};font-weight:700;">
+      Re: ${escapeHtml(subjectBase.replace(/^re:\s*/i, "") || "your request")}
+    </h1>
+    <p style="margin:0 0 16px;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:${BRAND.ink};">
+      Hi ${name},
+    </p>
+    <div style="margin:0 0 8px;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.65;color:${BRAND.ink};">
+      ${safeBody}
+    </div>
+    ${quotedHtml}
+  `;
+
+  const html = wrapBrandedEmail({
+    preheader,
+    title: `Support reply · ${BRAND.company}`,
+    bodyHtml,
+    signatureKind: "support",
+  });
+
+  const textParts = [
+    `Hi ${recipientName || "there"},`,
+    "",
+    message,
+  ];
+  if (quoted) {
+    textParts.push("", "---", "Previous message:", quoted.slice(0, 1800));
+  }
+  textParts.push("", emailSignatureText({ kind: "support" }));
+
+  const logo = getLogoAttachment();
+  return {
+    text: textParts.join("\n"),
+    html,
+    attachments: logo ? [logo] : [],
+    supportAddress: support,
+  };
+}
+
 module.exports = {
   BRAND,
   escapeHtml,
   buildTemporaryPasswordEmail,
+  buildSupportReplyEmail,
   emailSignatureHtml,
   emailSignatureText,
   wrapBrandedEmail,
