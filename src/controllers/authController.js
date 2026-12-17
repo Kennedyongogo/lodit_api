@@ -3,6 +3,7 @@ const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const { User, DriverProfile } = require("../models");
 const config = require("../config/config");
+const { sendTemporaryPasswordEmail } = require("../services/mailService");
 
 /** Every login gets its own JWT id so sessions never collide by token value. */
 function signUserToken(userId) {
@@ -11,6 +12,29 @@ function signUserToken(userId) {
     config.jwtSecret,
     { expiresIn: "7d" }
   );
+}
+
+function resolveEmail(body = {}) {
+  return String(body.email || body.Email || "")
+    .trim()
+    .toLowerCase();
+}
+
+function generateTemporaryPassword(length = 12) {
+  // Avoid HTML entity chars (& #) and lookalikes so email copy/paste stays exact.
+  const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const lower = "abcdefghijkmnopqrstuvwxyz";
+  const digits = "23456789";
+  const special = "!@$%*?";
+  const all = upper + lower + digits + special;
+  const pick = (set) => set[crypto.randomInt(0, set.length)];
+  const chars = [pick(upper), pick(lower), pick(digits), pick(special)];
+  for (let i = chars.length; i < length; i += 1) chars.push(pick(all));
+  for (let i = chars.length - 1; i > 0; i -= 1) {
+    const j = crypto.randomInt(0, i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join("");
 }
 
 function serializeUser(user, driverProfile = null) {
@@ -71,18 +95,19 @@ exports.register = async (req, res, next) => {
 
 exports.login = async (req, res, next) => {
   try {
-    const { email, password } = req.body;
+    const email = String(req.body?.email || "").trim().toLowerCase();
+    const password = String(req.body?.password || "").trim();
     if (!email || !password) {
       return res.status(400).json({ success: false, message: "email and password are required" });
     }
 
     const user = await User.findOne({
-      where: { email: String(email).trim().toLowerCase() },
+      where: { email },
       include: [{ model: DriverProfile, as: "driver_profile" }],
     });
     if (!user) return res.status(401).json({ success: false, message: "Invalid credentials" });
 
-    const ok = await bcrypt.compare(password || "", user.password_hash);
+    const ok = await bcrypt.compare(password, user.password_hash || "");
     if (!ok) return res.status(401).json({ success: false, message: "Invalid credentials" });
 
     if (!user.is_active || user.account_status === "suspended" || user.account_status === "closed") {
@@ -142,7 +167,6 @@ exports.logout = async (req, res, next) => {
     }
 
     await user.update(updates);
-    await user.reload();
 
     return res.json({
       success: true,
@@ -150,10 +174,82 @@ exports.logout = async (req, res, next) => {
       data: {
         id: user.id,
         is_online: false,
-        last_latitude: user.last_latitude,
-        last_longitude: user.last_longitude,
-        last_location_at: user.last_location_at,
+        last_latitude: updates.last_latitude ?? user.last_latitude,
+        last_longitude: updates.last_longitude ?? user.last_longitude,
+        last_location_at: updates.last_location_at ?? user.last_location_at,
       },
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+/**
+ * Forgot-password for admin + public (customer/driver). Generates a temporary
+ * password, emails it from no-reply, and always returns a generic success
+ * message so callers cannot probe which emails exist.
+ */
+exports.forgotPassword = async (req, res, next) => {
+  try {
+    const email = resolveEmail(req.body);
+    if (!email || !email.includes("@")) {
+      return res.status(400).json({
+        success: false,
+        message: "A valid email address is required",
+      });
+    }
+
+    const generic = {
+      success: true,
+      message:
+        "If that email is registered, a new temporary password has been sent.",
+    };
+
+    const allowedRoles = new Set(["admin", "customer", "driver"]);
+    const user = await User.findOne({ where: { email } });
+    if (
+      !user ||
+      !allowedRoles.has(user.role) ||
+      !user.is_active ||
+      user.account_status === "suspended" ||
+      user.account_status === "closed"
+    ) {
+      return res.json(generic);
+    }
+
+    const temporaryPassword = generateTemporaryPassword(12);
+    // Slightly cheaper hash for short-lived temp passwords — keeps the request snappy.
+    const password_hash = await bcrypt.hash(temporaryPassword, 8);
+    const previousHash = user.password_hash;
+    const userId = user.id;
+    const mailPayload = {
+      to: user.email,
+      fullName: user.full_name,
+      temporaryPassword,
+      role: user.role,
+    };
+
+    await user.update({
+      password_hash,
+      password_reset_token_hash: null,
+      password_reset_expires_at: null,
+    });
+
+    // Respond immediately — SMTP round-trips are slow and should not block UX.
+    res.json(generic);
+
+    setImmediate(() => {
+      sendTemporaryPasswordEmail(mailPayload).catch(async (mailError) => {
+        console.error("Temporary password email failed:", mailError.message);
+        try {
+          const fresh = await User.findByPk(userId);
+          if (fresh && fresh.password_hash === password_hash) {
+            await fresh.update({ password_hash: previousHash });
+          }
+        } catch (rollbackError) {
+          console.error("Temporary password rollback failed:", rollbackError.message);
+        }
+      });
     });
   } catch (error) {
     return next(error);

@@ -137,6 +137,15 @@ module.exports = (sequelize) => {
         type: DataTypes.DATE,
         allowNull: true,
       },
+      /** Password reset: sha256 hash of one-time token emailed to the user. */
+      password_reset_token_hash: {
+        type: DataTypes.STRING(64),
+        allowNull: true,
+      },
+      password_reset_expires_at: {
+        type: DataTypes.DATE,
+        allowNull: true,
+      },
       is_active: {
         type: DataTypes.BOOLEAN,
         defaultValue: true,

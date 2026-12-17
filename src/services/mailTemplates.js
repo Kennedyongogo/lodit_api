@@ -1,0 +1,281 @@
+const path = require("path");
+const fs = require("fs");
+
+const BRAND = {
+  name: "LODIT",
+  company: "LODIT Logistics",
+  tagline: "Smarter Logistics. A Faster Kenya.",
+  navy: "#0B1F3A",
+  navyDeep: "#061428",
+  navyMid: "#16325A",
+  orange: "#F15A22",
+  orangeSoft: "#FF7A45",
+  cream: "#F7F4EF",
+  mist: "#EEF2F7",
+  ink: "#0B1F3A",
+  muted: "#5B6B7C",
+  line: "#D9E1EC",
+  white: "#FFFFFF",
+};
+
+const LOGO_CID = "lodit-logo@lodit";
+const LOGO_PATH = path.join(__dirname, "../../assets/email-logo.png");
+
+function brandUrls() {
+  const site = (process.env.MAIL_SITE_URL || "https://loditlogistics.com").replace(/\/$/, "");
+  const support = process.env.MAIL_FROM_SUPPORT || "support@loditlogistics.com";
+  return { site, support, supportMailto: `mailto:${support}` };
+}
+
+function escapeHtml(value) {
+  return String(value || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function getLogoAttachment() {
+  if (!fs.existsSync(LOGO_PATH)) return null;
+  return {
+    filename: "lodit-logo.png",
+    path: LOGO_PATH,
+    cid: LOGO_CID,
+    contentType: "image/png",
+  };
+}
+
+function logoBlock({ width = 56 } = {}) {
+  return `
+    <img
+      src="cid:${LOGO_CID}"
+      width="${width}"
+      height="auto"
+      alt="${BRAND.name}"
+      style="display:block;border:0;outline:none;text-decoration:none;width:${width}px;max-width:${width}px;height:auto;"
+    />
+  `.trim();
+}
+
+/**
+ * Shared no-reply signature: brand + tagline + support route.
+ * Kept transactional — does not invite a reply to no-reply@.
+ */
+function emailSignatureHtml() {
+  const { site, support, supportMailto } = brandUrls();
+  return `
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:28px;border-top:1px solid ${BRAND.line};">
+      <tr>
+        <td style="padding-top:22px;">
+          <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+            <tr>
+              <td valign="middle" style="padding-right:14px;">
+                ${logoBlock({ width: 40 })}
+              </td>
+              <td valign="middle">
+                <p style="margin:0;font-family:Georgia,'Times New Roman',serif;font-size:18px;line-height:1.2;color:${BRAND.navy};font-weight:700;letter-spacing:0.02em;">
+                  ${BRAND.company}
+                </p>
+                <p style="margin:4px 0 0;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:12px;line-height:1.4;color:${BRAND.orange};font-weight:600;letter-spacing:0.02em;">
+                  ${BRAND.tagline}
+                </p>
+              </td>
+            </tr>
+          </table>
+          <p style="margin:16px 0 0;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:12.5px;line-height:1.55;color:${BRAND.muted};">
+            Need help?
+            <a href="${supportMailto}" style="color:${BRAND.navyMid};font-weight:700;text-decoration:none;">${escapeHtml(support)}</a>
+            &nbsp;·&nbsp;
+            <a href="${site}" style="color:${BRAND.navyMid};font-weight:700;text-decoration:none;">${escapeHtml(site.replace(/^https?:\/\//, ""))}</a>
+          </p>
+          <p style="margin:10px 0 0;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:11.5px;line-height:1.5;color:#8A97A8;">
+            This is an automated message from ${BRAND.company}. Please do not reply to this email — replies to no-reply are not monitored.
+          </p>
+        </td>
+      </tr>
+    </table>
+  `;
+}
+
+function emailSignatureText() {
+  const { site, support } = brandUrls();
+  return [
+    "—",
+    BRAND.company,
+    BRAND.tagline,
+    `Need help? ${support}`,
+    site,
+    "This is an automated message. Please do not reply to this email.",
+  ].join("\n");
+}
+
+/**
+ * Full branded HTML shell used by transactional mail.
+ */
+function wrapBrandedEmail({ preheader = "", title, bodyHtml }) {
+  const safeTitle = escapeHtml(title);
+  const safePreheader = escapeHtml(preheader);
+
+  return `<!DOCTYPE html>
+<html lang="en" xmlns="http://www.w3.org/1999/xhtml">
+<head>
+  <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light" />
+  <meta name="supported-color-schemes" content="light" />
+  <title>${safeTitle}</title>
+  <!--[if mso]>
+  <style type="text/css">
+    body, table, td { font-family: Arial, Helvetica, sans-serif !important; }
+  </style>
+  <![endif]-->
+</head>
+<body style="margin:0;padding:0;background:${BRAND.mist};-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%;">
+  <div style="display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all;">
+    ${safePreheader}
+  </div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:${BRAND.mist};padding:28px 12px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;width:100%;">
+          <!-- Header -->
+          <tr>
+            <td style="background:linear-gradient(145deg, ${BRAND.navyDeep} 0%, ${BRAND.navy} 48%, ${BRAND.navyMid} 100%);background-color:${BRAND.navy};border-radius:20px 20px 0 0;padding:28px 28px 24px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td valign="middle" width="64" style="padding-right:14px;">
+                    <div style="width:56px;height:56px;border-radius:16px;background:rgba(255,255,255,0.1);border:1px solid rgba(255,255,255,0.14);padding:6px;box-sizing:border-box;">
+                      ${logoBlock({ width: 44 })}
+                    </div>
+                  </td>
+                  <td valign="middle">
+                    <p style="margin:0;font-family:Georgia,'Times New Roman',serif;font-size:26px;line-height:1.1;color:${BRAND.white};font-weight:700;letter-spacing:0.04em;">
+                      ${BRAND.name}
+                    </p>
+                    <p style="margin:6px 0 0;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:12.5px;line-height:1.35;color:rgba(255,255,255,0.78);font-weight:500;">
+                      ${BRAND.tagline}
+                    </p>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <!-- Gold accent -->
+          <tr>
+            <td style="height:4px;line-height:4px;font-size:0;background:linear-gradient(90deg, ${BRAND.orange} 0%, ${BRAND.orangeSoft} 55%, #FFD0BC 100%);background-color:${BRAND.orange};">&nbsp;</td>
+          </tr>
+          <!-- Body card -->
+          <tr>
+            <td style="background:${BRAND.white};padding:32px 28px 8px;border-left:1px solid ${BRAND.line};border-right:1px solid ${BRAND.line};">
+              ${bodyHtml}
+              ${emailSignatureHtml()}
+            </td>
+          </tr>
+          <!-- Footer strip -->
+          <tr>
+            <td style="background:${BRAND.cream};border:1px solid ${BRAND.line};border-top:0;border-radius:0 0 20px 20px;padding:16px 28px 20px;">
+              <p style="margin:0;text-align:center;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:11px;line-height:1.5;color:#8A97A8;">
+                © ${new Date().getFullYear()} ${BRAND.company}. All rights reserved.
+              </p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+}
+
+function buildTemporaryPasswordEmail({ fullName, temporaryPassword, role }) {
+  const name = escapeHtml(fullName || "there");
+  const isAdmin = role === "admin";
+  const safePassword = escapeHtml(temporaryPassword);
+  const { support, supportMailto } = brandUrls();
+
+  const subject = isAdmin ? "Your new LODIT admin password" : "Your new LODIT password";
+  const headline = isAdmin ? "Your new admin password" : "Your temporary password";
+  const audience = isAdmin ? "admin portal" : "LODIT account";
+  const preheader = `Your temporary ${isAdmin ? "admin " : ""}password is ready. Sign in, then change it in Settings.`;
+
+  const bodyHtml = `
+    <p style="margin:0 0 6px;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:12px;font-weight:800;letter-spacing:0.12em;text-transform:uppercase;color:${BRAND.orange};">
+      Password reset
+    </p>
+    <h1 style="margin:0 0 14px;font-family:Georgia,'Times New Roman',serif;font-size:28px;line-height:1.2;color:${BRAND.navy};font-weight:700;">
+      ${escapeHtml(headline)}
+    </h1>
+    <p style="margin:0 0 18px;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:${BRAND.ink};">
+      Hi ${name},
+    </p>
+    <p style="margin:0 0 22px;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:${BRAND.muted};">
+      We received a request to reset your ${escapeHtml(audience)} password. Use the temporary password below to sign in securely.
+    </p>
+
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 22px;">
+      <tr>
+        <td style="background:${BRAND.mist};border:1px solid ${BRAND.line};border-radius:16px;padding:18px 16px;text-align:center;">
+          <p style="margin:0 0 8px;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:11px;font-weight:700;letter-spacing:0.14em;text-transform:uppercase;color:${BRAND.muted};">
+            Temporary password
+          </p>
+          <p style="margin:0;font-family:Consolas,Monaco,'Courier New',monospace;font-size:22px;line-height:1.35;font-weight:800;letter-spacing:0.08em;color:${BRAND.navy};word-break:break-all;">
+            ${safePassword}
+          </p>
+        </td>
+      </tr>
+    </table>
+
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 8px;background:#FFF7F3;border:1px solid #FFD8C8;border-radius:14px;">
+      <tr>
+        <td style="padding:14px 16px;">
+          <p style="margin:0 0 6px;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:13px;font-weight:700;color:${BRAND.navy};">
+            For your security
+          </p>
+          <p style="margin:0;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:${BRAND.muted};">
+            Sign in with this password, then open <strong style="color:${BRAND.navy};">Settings</strong> and choose a new one you will remember. If you did not request this reset, contact
+            <a href="${supportMailto}" style="color:${BRAND.orange};font-weight:700;text-decoration:none;">${escapeHtml(support)}</a>
+            right away.
+          </p>
+        </td>
+      </tr>
+    </table>
+  `;
+
+  const html = wrapBrandedEmail({
+    preheader,
+    title: subject,
+    bodyHtml,
+  });
+
+  const text = [
+    `Hi ${fullName || "there"},`,
+    "",
+    `We received a request to reset your ${audience} password.`,
+    "Use this temporary password to sign in:",
+    temporaryPassword,
+    "",
+    "After you sign in, change it in Settings for security.",
+    `If you did not request this, contact ${support} right away.`,
+    "",
+    emailSignatureText(),
+  ].join("\n");
+
+  const logo = getLogoAttachment();
+  return {
+    subject,
+    text,
+    html,
+    attachments: logo ? [logo] : [],
+  };
+}
+
+module.exports = {
+  BRAND,
+  escapeHtml,
+  buildTemporaryPasswordEmail,
+  emailSignatureHtml,
+  emailSignatureText,
+  wrapBrandedEmail,
+  getLogoAttachment,
+};

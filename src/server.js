@@ -5,6 +5,8 @@ const { testConnections } = require("./config/database");
 const { connectRedis, closeRedis } = require("./services/redisClient");
 const { ensureLogisticsSchema } = require("./services/ensureSchema");
 const { initRealtime } = require("./services/realtime");
+const { warmMailer } = require("./services/mailService");
+const { warmMailbox } = require("./services/mailboxService");
 
 const PORT = process.env.PORT || 4000;
 
@@ -16,6 +18,9 @@ async function createServer() {
       console.warn("Schema ensure skipped:", err.message);
     });
     await connectRedis();
+    // Do not block boot on mail — warm SMTP + IMAP in the background.
+    void warmMailer();
+    void warmMailbox();
 
     const server = http.createServer(app);
     initRealtime(server);

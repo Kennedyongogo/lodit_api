@@ -50,6 +50,16 @@ module.exports = {
     user: process.env.EMAIL_USER,
     pass: process.env.EMAIL_PASS,
   },
+  smtp: {
+    host: process.env.SMTP_HOST,
+    port: Number(process.env.SMTP_PORT || 587),
+    secure: String(process.env.SMTP_SECURE || "false") === "true",
+    user: process.env.SMTP_USER,
+    pass: process.env.SMTP_PASS,
+    fromNoreply: process.env.MAIL_FROM_NOREPLY,
+    fromSupport: process.env.MAIL_FROM_SUPPORT,
+    fromNotifications: process.env.MAIL_FROM_NOTIFICATIONS,
+  },
   smsService: {
     apiKey: process.env.SMS_API_KEY,
     apiSecret: process.env.SMS_API_SECRET,

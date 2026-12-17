@@ -13,6 +13,11 @@ const {
   listDeletionRequests,
   updateDeletionRequest,
 } = require("../controllers/adminOpsController");
+const {
+  listMailboxMessages,
+  getMailboxMessage,
+  replyMailboxMessage,
+} = require("../controllers/adminMailboxController");
 
 const router = express.Router();
 const adminOnly = [authenticateUser, authorizeRoles(["admin"])];
@@ -25,6 +30,11 @@ router.get("/ops/deliveries", ...adminOnly, listOpsDeliveries);
 router.get("/ops/deliveries/:bookingId", ...adminOnly, getOpsDelivery);
 router.get("/ops/deletion-requests", ...adminOnly, listDeletionRequests);
 router.patch("/ops/deletion-requests/:userId", ...adminOnly, updateDeletionRequest);
+
+// Main mailbox (IMAP) — React never talks to IMAP directly
+router.get("/mailbox/messages", ...adminOnly, listMailboxMessages);
+router.get("/mailbox/messages/:uid", ...adminOnly, getMailboxMessage);
+router.post("/mailbox/messages/:uid/reply", ...adminOnly, replyMailboxMessage);
 
 // Finance: commission split + revenue flow monitor
 router.get("/finance/overview", ...adminOnly, getFinanceOverview);
