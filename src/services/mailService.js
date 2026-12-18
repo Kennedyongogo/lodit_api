@@ -1,5 +1,9 @@
 const nodemailer = require("nodemailer");
-const { buildTemporaryPasswordEmail } = require("./mailTemplates");
+const {
+  buildTemporaryPasswordEmail,
+  buildProblemReportToSupportEmail,
+  buildDisputeResolvedEmail,
+} = require("./mailTemplates");
 
 let transporter = null;
 let warmPromise = null;
@@ -112,9 +116,41 @@ async function sendTemporaryPasswordEmail({ to, fullName, temporaryPassword, rol
   });
 }
 
+/** Customer problem report → support@ (appears in admin Inbox). */
+async function sendProblemReportToSupportEmail(options) {
+  const payload = buildProblemReportToSupportEmail(options);
+  const supportTo =
+    process.env.MAIL_FROM_SUPPORT || payload.supportAddress || "support@loditlogistics.com";
+  return sendMail({
+    to: supportTo,
+    subject: payload.subject,
+    text: payload.text,
+    html: payload.html,
+    attachments: payload.attachments,
+    fromKind: "noreply",
+    replyTo: options.customerEmail || undefined,
+  });
+}
+
+/** Admin resolve/reject → customer email from support@. */
+async function sendDisputeResolvedEmail({ to, ...options }) {
+  const payload = buildDisputeResolvedEmail(options);
+  return sendMail({
+    to,
+    subject: payload.subject,
+    text: payload.text,
+    html: payload.html,
+    attachments: payload.attachments,
+    fromKind: "support",
+    replyTo: payload.supportAddress,
+  });
+}
+
 module.exports = {
   sendMail,
   sendTemporaryPasswordEmail,
+  sendProblemReportToSupportEmail,
+  sendDisputeResolvedEmail,
   getTransporter,
   warmMailer,
 };

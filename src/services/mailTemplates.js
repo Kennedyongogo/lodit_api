@@ -356,11 +356,216 @@ function buildSupportReplyEmail({
   };
 }
 
+/**
+ * Customer problem report → support@ (lands in admin Inbox via alias).
+ */
+function buildProblemReportToSupportEmail({
+  customerName,
+  customerEmail,
+  customerPhone,
+  bookingNumber,
+  disputeId,
+  description,
+} = {}) {
+  const name = escapeHtml(customerName || "Customer");
+  const email = escapeHtml(customerEmail || "—");
+  const phone = escapeHtml(customerPhone || "—");
+  const booking = escapeHtml(bookingNumber || "—");
+  const id = escapeHtml(disputeId || "—");
+  const problem = escapeHtml(String(description || "").trim())
+    .split("\n")
+    .map((line) => line || "&nbsp;")
+    .join("<br/>");
+  const { support } = brandUrls();
+  const subject = `Problem report · ${bookingNumber || "delivery"}`;
+  const preheader = String(description || "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 110);
+
+  const bodyHtml = `
+    <p style="margin:0 0 6px;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:12px;font-weight:800;letter-spacing:0.12em;text-transform:uppercase;color:${BRAND.orange};">
+      Customer problem
+    </p>
+    <h1 style="margin:0 0 14px;font-family:Georgia,'Times New Roman',serif;font-size:26px;line-height:1.25;color:${BRAND.navy};font-weight:700;">
+      New problem report
+    </h1>
+    <p style="margin:0 0 18px;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:${BRAND.muted};">
+      A customer reported a problem on LODIT. Details are below — reply to this email to contact them directly.
+    </p>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 18px;background:${BRAND.mist};border:1px solid ${BRAND.line};border-radius:14px;">
+      <tr>
+        <td style="padding:16px 18px;">
+          <p style="margin:0 0 8px;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.5;color:${BRAND.ink};">
+            <strong>Customer:</strong> ${name}
+          </p>
+          <p style="margin:0 0 8px;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.5;color:${BRAND.ink};">
+            <strong>Email:</strong> ${email}
+          </p>
+          <p style="margin:0 0 8px;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.5;color:${BRAND.ink};">
+            <strong>Phone:</strong> ${phone}
+          </p>
+          <p style="margin:0 0 8px;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.5;color:${BRAND.ink};">
+            <strong>Booking:</strong> ${booking}
+          </p>
+          <p style="margin:0;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.5;color:${BRAND.ink};">
+            <strong>Report ID:</strong> ${id}
+          </p>
+        </td>
+      </tr>
+    </table>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 8px;background:#FFF7F3;border:1px solid #FFD8C8;border-radius:14px;">
+      <tr>
+        <td style="padding:16px 18px;">
+          <p style="margin:0 0 8px;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:11px;font-weight:800;letter-spacing:0.1em;text-transform:uppercase;color:${BRAND.orange};">
+            Problem description
+          </p>
+          <p style="margin:0;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.65;color:${BRAND.ink};">
+            ${problem}
+          </p>
+        </td>
+      </tr>
+    </table>
+  `;
+
+  const html = wrapBrandedEmail({
+    preheader,
+    title: subject,
+    bodyHtml,
+    signatureKind: "support",
+  });
+
+  const text = [
+    "New customer problem report",
+    "",
+    `Customer: ${customerName || "Customer"}`,
+    `Email: ${customerEmail || "—"}`,
+    `Phone: ${customerPhone || "—"}`,
+    `Booking: ${bookingNumber || "—"}`,
+    `Report ID: ${disputeId || "—"}`,
+    "",
+    "Problem description:",
+    String(description || "").trim(),
+    "",
+    emailSignatureText({ kind: "support" }),
+  ].join("\n");
+
+  const logo = getLogoAttachment();
+  return {
+    subject,
+    text,
+    html,
+    attachments: logo ? [logo] : [],
+    supportAddress: support,
+  };
+}
+
+/**
+ * Admin resolved/rejected a dispute → email the customer from support@.
+ */
+function buildDisputeResolvedEmail({
+  customerName,
+  bookingNumber,
+  status,
+  resolutionNotes,
+  originalDescription,
+} = {}) {
+  const name = escapeHtml(customerName || "there");
+  const booking = escapeHtml(bookingNumber || "your delivery");
+  const statusLabel = String(status || "resolved").replace(/_/g, " ");
+  const notes = escapeHtml(String(resolutionNotes || "").trim())
+    .split("\n")
+    .map((line) => line || "&nbsp;")
+    .join("<br/>");
+  const original = String(originalDescription || "").trim();
+  const { support } = brandUrls();
+  const subject = `Update on your report · ${bookingNumber || "LODIT"}`;
+  const preheader = String(resolutionNotes || `Your report is now ${statusLabel}`)
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 110);
+
+  const originalHtml = original
+    ? `
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:18px 0 0;">
+        <tr>
+          <td style="padding:14px 16px;background:${BRAND.mist};border-left:3px solid ${BRAND.line};border-radius:0 12px 12px 0;">
+            <p style="margin:0 0 8px;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:11px;font-weight:800;letter-spacing:0.1em;text-transform:uppercase;color:${BRAND.muted};">
+              Your original report
+            </p>
+            <p style="margin:0;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:13px;line-height:1.55;color:${BRAND.muted};">
+              ${escapeHtml(original.slice(0, 1200))}
+            </p>
+          </td>
+        </tr>
+      </table>
+    `
+    : "";
+
+  const bodyHtml = `
+    <p style="margin:0 0 6px;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:12px;font-weight:800;letter-spacing:0.12em;text-transform:uppercase;color:${BRAND.orange};">
+      Report update
+    </p>
+    <h1 style="margin:0 0 14px;font-family:Georgia,'Times New Roman',serif;font-size:26px;line-height:1.25;color:${BRAND.navy};font-weight:700;">
+      Your report is ${escapeHtml(statusLabel)}
+    </h1>
+    <p style="margin:0 0 16px;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:${BRAND.ink};">
+      Hi ${name},
+    </p>
+    <p style="margin:0 0 16px;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:${BRAND.muted};">
+      We’ve reviewed your problem report for booking <strong style="color:${BRAND.navy};">${booking}</strong>. Here’s our update:
+    </p>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 8px;background:#FFF7F3;border:1px solid #FFD8C8;border-radius:14px;">
+      <tr>
+        <td style="padding:16px 18px;">
+          <p style="margin:0 0 8px;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:11px;font-weight:800;letter-spacing:0.1em;text-transform:uppercase;color:${BRAND.orange};">
+            Message from LODIT support
+          </p>
+          <p style="margin:0;font-family:Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.65;color:${BRAND.ink};">
+            ${notes || "Your report has been reviewed and closed."}
+          </p>
+        </td>
+      </tr>
+    </table>
+    ${originalHtml}
+  `;
+
+  const html = wrapBrandedEmail({
+    preheader,
+    title: subject,
+    bodyHtml,
+    signatureKind: "support",
+  });
+
+  const text = [
+    `Hi ${customerName || "there"},`,
+    "",
+    `We’ve reviewed your problem report for booking ${bookingNumber || "your delivery"}.`,
+    `Status: ${statusLabel}`,
+    "",
+    "Message from LODIT support:",
+    String(resolutionNotes || "").trim() || "Your report has been reviewed and closed.",
+    "",
+    emailSignatureText({ kind: "support" }),
+  ].join("\n");
+
+  const logo = getLogoAttachment();
+  return {
+    subject,
+    text,
+    html,
+    attachments: logo ? [logo] : [],
+    supportAddress: support,
+  };
+}
+
 module.exports = {
   BRAND,
   escapeHtml,
   buildTemporaryPasswordEmail,
   buildSupportReplyEmail,
+  buildProblemReportToSupportEmail,
+  buildDisputeResolvedEmail,
   emailSignatureHtml,
   emailSignatureText,
   wrapBrandedEmail,

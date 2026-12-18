@@ -213,6 +213,8 @@ const setupAssociations = () => {
 
   Booking.hasMany(Invoice, { foreignKey: "booking_id", as: "invoices" });
   Invoice.belongsTo(Booking, { foreignKey: "booking_id", as: "booking" });
+  User.hasMany(Invoice, { foreignKey: "customer_id", as: "invoices" });
+  Invoice.belongsTo(User, { foreignKey: "customer_id", as: "customer" });
   Booking.hasMany(Dispute, { foreignKey: "booking_id", as: "disputes" });
   Dispute.belongsTo(Booking, { foreignKey: "booking_id", as: "booking" });
   Delivery.hasMany(Dispute, { foreignKey: "delivery_id", as: "disputes" });
